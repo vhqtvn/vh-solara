@@ -928,3 +928,247 @@ describe("assistant run — rows that must NOT merge render as before (D1 / D7)"
     expect(second.getAttribute("aria-expanded")).toBe(c.shared ? "false" : "true");
   });
 });
+
+// P2-WEB-059 — the follow-up pins of the landed grouping (2add3e3): the test
+// gaps its commit reviews named. Numbered by the backlog item they close.
+describe("assistant run — follow-up pins (P2-WEB-059)", () => {
+  /** Every Step chip of a row, in DOM order (start and finish markers). */
+  const chips = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll('[data-kind^="step-"]')).map((el) => (el.textContent ?? "").trim());
+  const controlOf = (root: HTMLElement) =>
+    (root.querySelector("[data-activity-head]") as HTMLButtonElement) ?? null;
+  /** One assistant row holding `n` step pairs — [step-start, reasoning, tool,
+   *  step-finish] × n, the several-rounds shape. `trailingStart` adds an
+   *  in-flight, unpaired step-start at the end. */
+  function rounds(id: string, n: number, info: Record<string, any> = {}, trailingStart = false) {
+    const parts: Record<string, any> = {};
+    for (let k = 1; k <= n; k++) {
+      parts[`${id}s${k}`] = mkStepPart(`${id}s${k}`, "step-start");
+      parts[`${id}r${k}`] = mkReasoningPart(`${id}r${k}`, `thinking ${k}`);
+      parts[`${id}t${k}`] = mkToolPart(`${id}t${k}`, "task", `run ${k}`);
+      parts[`${id}f${k}`] = mkStepPart(`${id}f${k}`, "step-finish", { tokens: { input: 100 * k, output: 10 } });
+    }
+    if (trailingStart) parts[`${id}s${n + 1}`] = mkStepPart(`${id}s${n + 1}`, "step-start");
+    return mkAssistant(id, Object.keys(parts), parts, { parentID: "u1", ...info });
+  }
+
+  it("[2] a REPEATED step-finish is NUMBERLESS through the real label wiring — the bare 'Step', its buckets and the row elapsed kept", async () => {
+    // Degraded input only: [step-start, tool, step-finish, step-finish].
+    // indexSteps clears its open step when the first finish consumes it, so
+    // the second has no number to repeat and MessageParts.stepLabelFor hands
+    // the label an unknown index. It is still the row's LAST marker, so it
+    // stays the elapsed carrier (mkAssistant time 1_000 → 2_000 = 1s).
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant(
+        "a1",
+        ["s", "t", "f", "f2"],
+        {
+          s: mkStepPart("s", "step-start"),
+          t: mkToolPart("t", "bash", "ls"),
+          f: mkStepPart("f", "step-finish", { tokens: TOK_2 }),
+          f2: mkStepPart("f2", "step-finish", { tokens: { input: 7, output: 3 } }),
+        },
+        { parentID: "u1" },
+      ),
+      u2: mkUser("u2"),
+    });
+    await flush();
+    expect(chips(row(container, "a1"))).toEqual([
+      "Step 1",
+      "Step 1 · in 900 · out 120 · cache read 1.0k",
+      "Step · in 7 · out 3 · elapsed 1s",
+    ]);
+  });
+
+  it("[3] collapse → expand → collapse round-trips through the one state writer; expanded is the DEFAULT again each time", async () => {
+    // assistantRun.toggleRunOpen removes the entry on expand (never stores
+    // `true`). Mounted: every step of the round trip reads correctly on BOTH
+    // rows of the turn, and the control element is never re-created.
+    const { container } = await mountScenario();
+    const control = controlOf(container);
+    expect(control).not.toBeNull();
+    for (const step of [false, true, false, true, false]) {
+      fireEvent.click(control as HTMLButtonElement);
+      await flush();
+      expect(controlOf(container)).toBe(control);
+      expect(control?.getAttribute("aria-expanded")).toBe(String(step));
+      expect(wrapOf(groups(row(container, "a1"))[0]).classList.contains("open")).toBe(step);
+      expect(wrapOf(groups(row(container, "a2"))[0]).classList.contains("open")).toBe(step);
+    }
+  });
+
+  it("[4a] toggling a HELD row during a cold session switch writes to the LIST OWNER's namespace — never to the entering session's", async () => {
+    // Review 4 (tier1_d.F1): the READ direction of the hold was pinned (the
+    // held transcript keeps reading its own session's state), the WRITE
+    // direction was not. The entering session here carries the SAME
+    // disclosure key (`p:u1`) on purpose, so ONLY the session prefix of the
+    // state key tells the two turns apart: a toggle written under
+    // props.sessionId would collapse a turn of a session nobody touched.
+    const [sid, setSid] = createSignal(SID);
+    const { container } = render(() => <ChatViewComp sessionId={sid()} />);
+    await waitFor(() => expect((state as any).messages[SID]).toBeTruthy());
+    seedMessages(SID, screenshotTranscript());
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a1", "a2"]);
+
+    // Cold switch: s2 is never viewed → its slot is reserved cold (not
+    // delivered) and s1's transcript is HELD on screen, still expanded.
+    setSid(SID2);
+    await flush();
+    expect((state as any).messagesDelivered[SID2]).toBe(false);
+    expect(mids(container)).toEqual(["u1", "a1", "a2"]);
+    const held = controlOf(container);
+    expect(held?.getAttribute("aria-expanded")).toBe("true");
+
+    // Toggle the HELD turn while s2 is the props session.
+    fireEvent.click(held as HTMLButtonElement);
+    await flush();
+    expect(held?.getAttribute("aria-expanded")).toBe("false");
+
+    // s2 delivers a transcript that carries the SAME key. It renders at its
+    // default — expanded: the hold toggle never landed in s2's namespace.
+    seedMessages(SID2, {
+      u1: mkUser("u1"),
+      b1: round("b1", "u1", "task", TOK_1, 1000, 5900),
+      b2: round("b2", "u1", "compress", TOK_2, 6100, 7100),
+    });
+    await flush();
+    expect(mids(container)).toEqual(["u1", "b1", "b2"]);
+    const other = controlOf(container);
+    expect(other).not.toBe(held);
+    expect(other?.getAttribute("aria-expanded")).toBe("true");
+    expect(wrapOf(groups(row(container, "b1"))[0]).classList.contains("open")).toBe(true);
+    expect(wrapOf(groups(row(container, "b2"))[0]).classList.contains("open")).toBe(true);
+
+    // Back on s1: the toggle landed where the held rows READ — still collapsed.
+    setSid(SID);
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a1", "a2"]);
+    const back = controlOf(container);
+    expect(back?.getAttribute("aria-expanded")).toBe("false");
+    expect(wrapOf(groups(row(container, "a1"))[0]).classList.contains("open")).toBe(false);
+    expect(wrapOf(groups(row(container, "a2"))[0]).classList.contains("open")).toBe(false);
+  });
+
+  it("[4b] evict + re-add: the rows leave the DOM and the turn comes back as NEW objects — still collapsed", async () => {
+    // Review 4 (tier1_d.F2): the pure suite pins evict + rehydrate against a
+    // key model; this is the mounted proof. The state is keyed by the session
+    // plus the parentID, so it cannot depend on row identity.
+    const { container } = await mountScenario();
+    const control = controlOf(container);
+    fireEvent.click(control as HTMLButtonElement);
+    await flush();
+    expect(control?.getAttribute("aria-expanded")).toBe("false");
+    const a1Before = row(container, "a1");
+    const a2Before = row(container, "a2");
+
+    // Evict: the session's list is delivered-and-empty — every row unmounts.
+    setState("messages", SID, { order: [], byId: {} });
+    await flush();
+    expect(mids(container)).toEqual([]);
+    expect(container.querySelector("[data-activity-head]")).toBeNull();
+
+    // Re-add: the same transcript returns as fresh message objects.
+    seedMessages(SID, screenshotTranscript());
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a1", "a2"]);
+    expect(row(container, "a1")).not.toBe(a1Before);
+    expect(row(container, "a2")).not.toBe(a2Before);
+    const back = controlOf(container);
+    expect(back).not.toBe(control);
+    expect(row(container, "a1").contains(back as HTMLButtonElement)).toBe(true);
+    expect(back?.getAttribute("aria-expanded")).toBe("false");
+    expect(wrapOf(groups(row(container, "a1"))[0]).classList.contains("open")).toBe(false);
+    expect(wrapOf(groups(row(container, "a2"))[0]).classList.contains("open")).toBe(false);
+  });
+
+  it("[4c] each block of a split turn restarts its Step numbering at 1 — numbering and badges are per block, the disclosure state is per turn", async () => {
+    // Review 4 (tier1_d.F3): the doc states it ("What stays per block");
+    // nothing asserted it. One turn, two blocks: [a1] | summary | [a3, a4].
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: round("a1", "u1", "task", TOK_1, 1000, 5900),
+      s1: summaryRow(),
+      a3: round("a3", "u1", "task", TOK_1, 1000, 5900),
+      a4: round("a4", "u1", "compress", TOK_2, 6100, 7100),
+    });
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a1", "s1", "a3", "a4"]);
+    expect(row(container, "a1").dataset.runPos).toBe("head");
+    expect(row(container, "a3").dataset.runPos).toBe("head");
+    expect(row(container, "a4").dataset.runPos).toBe("continuation");
+    // Block 1 numbers from 1 …
+    expect(chips(row(container, "a1"))).toEqual([
+      "Step 1",
+      "Step 1 · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s",
+    ]);
+    // … and so does block 2: the barrier RESETS the base, then the block
+    // continues (a4 is the block's second step, not the turn's third).
+    expect(chips(row(container, "a3"))).toEqual([
+      "Step 1",
+      "Step 1 · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s",
+    ]);
+    expect(chip(row(container, "a4"), "step-start")).toBe("Step 2");
+    expect(chip(row(container, "a4"), "step-finish")).toMatch(/^Step 2 · /);
+    // Badges are per block as well: [a1] counts 2, [a3, a4] counts 4.
+    const badge = (id: string) =>
+      (row(container, id).querySelector("[data-activity-head]")?.textContent ?? "").trim();
+    expect(badge("a1")).toBe("Activity2");
+    expect(badge("a3")).toBe("Activity4");
+    // … while ONE toggle still collapses every block of the turn.
+    fireEvent.click(row(container, "a1").querySelector("[data-activity-head]") as HTMLButtonElement);
+    await flush();
+    for (const id of ["a1", "a3", "a4"]) {
+      expect(wrapOf(groups(row(container, id))[0]).classList.contains("open")).toBe(false);
+    }
+  });
+
+  it("[5] elapsed wiring of a row with SEVERAL step pairs: steps numbered 1..n, buckets per step, the ROW elapsed ONCE — on the LAST marker, worded 'round elapsed'", async () => {
+    // A single-row run (the control is in-flow), three rounds in one row.
+    // 1_000 → 29_417_000 ms = 29_416_000 ms = 490m 16s.
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: rounds("a1", 3, { time: { created: 1_000, completed: 29_417_000 } }),
+      u2: mkUser("u2"),
+    });
+    await flush();
+    const a1 = row(container, "a1");
+    expect(chips(a1)).toEqual([
+      "Step 1",
+      "Step 1 · in 100 · out 10",
+      "Step 2",
+      "Step 2 · in 200 · out 10",
+      "Step 3",
+      "Step 3 · in 300 · out 10 · round elapsed 490m 16s",
+    ]);
+    // Exactly one chip carries an elapsed, and it is the row's LAST marker.
+    const all = chips(a1);
+    const withElapsed = all.filter((c) => c.includes("elapsed"));
+    expect(withElapsed).toEqual(["Step 3 · in 300 · out 10 · round elapsed 490m 16s"]);
+    expect(all[all.length - 1]).toBe(withElapsed[0]);
+    // The badge counts activity rows only (3 reasoning + 3 tools); step
+    // markers are bookkeeping.
+    const control = a1.querySelector("[data-activity-head]");
+    expect(control).toBeTruthy();
+    expect((control?.textContent ?? "").trim()).toBe("Activity6");
+  });
+
+  it("[5] the same row IN FLIGHT (not settled, trailing unpaired start): no elapsed on the closed steps, 'round running' on the open one", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, { u1: mkUser("u1"), a1: rounds("a1", 3, { time: { created: 5_000 } }, true) });
+    await flush();
+    expect(chips(row(container, "a1"))).toEqual([
+      "Step 1",
+      "Step 1 · in 100 · out 10",
+      "Step 2",
+      "Step 2 · in 200 · out 10",
+      "Step 3",
+      "Step 3 · in 300 · out 10",
+      "Step 4 · round running",
+    ]);
+  });
+});

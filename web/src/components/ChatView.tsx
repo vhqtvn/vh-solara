@@ -34,7 +34,7 @@ import {
   pageForward,
   type PagingGeometry,
 } from "../lib/paging";
-import PartView, { ActivityGroup, bindEinkSettleListener, bindEinkEscapeListener } from "./Part";
+import PartView, { bindEinkSettleListener, bindEinkEscapeListener } from "./Part";
 import ChatTasksStatus from "./ChatTasksStatus";
 import { bindChatTail } from "../tailFollow";
 import { ChatPagingControls } from "./chat/ChatPagingControls";
@@ -43,6 +43,7 @@ import {
   computeRuns,
   countStepStarts,
   isMultiRow,
+  toggleRunOpen,
   type RunView,
 } from "./chat/assistantRun";
 
@@ -537,34 +538,31 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
     const subj = v.subject ? ` ${v.subject}` : "";
     return `${v.verb}${subj}`;
   });
-  // Key (first part id) of the LAST activity group in the whole conversation.
-  // Advisory plumbing from the pre-grouping API (`isLast` on ActivityGroup):
-  // a group's disclosure is its RUN's state now (assistant-run grouping
-  // below), so nothing auto-opens or collapses based on this key.
-  const lastActivityKey = createMemo(() => {
-    const msgs = messages();
-    for (let mi = msgs.length - 1; mi >= 0; mi--) {
-      const items = groupParts(msgs[mi]);
-      for (let k = items.length - 1; k >= 0; k--) {
-        if (items[k].kind === "activity") return (items[k] as any).parts[0]?.id ?? null;
-      }
-    }
-    return null;
-  });
   // Assistant-run grouping (design O3 — docs/ai/chat-activity-grouping.md).
   // ONE disclosure state per TURN, owned HERE (hazard H3) and keyed by the
   // session plus the row's disclosure key — `p:<parentID>` for an assistant
   // row that carries one (obligation d), `m:<message id>` otherwise, and
   // NOTHING else (assistantRun.RunSlot.key). A turn you collapsed stays
-  // collapsed across an older-row prepend, a head removal, a revert, a split
-  // or merge, and a session switch, because its key cannot change: a row's
-  // parentID cannot. The non-contiguous blocks of one turn read the SAME
-  // state by design. Default expanded. Plain component state — no timers,
-  // dies with this ChatView instance.
+  // collapsed across EVERY membership churn, because its key cannot change: a
+  // row's parentID cannot. The traces are enumerated and pinned in the doc
+  // ("The key cannot change — the pinned traces"): an older-row prepend, a
+  // head removal, revert → unrevert, a split, a merge, a mid-stream append,
+  // evict + rehydrate, and a session switch and back. The non-contiguous
+  // blocks of one turn read the SAME state by design.
+  // STORAGE: absent = expanded (the default), so an entry exists ONLY while
+  // its turn is collapsed — collapsing stores `false`, expanding REMOVES the
+  // entry (assistantRun.toggleRunOpen, the one writer). The record holds the
+  // currently-collapsed turns, not one entry per toggled turn. It is never
+  // pruned by membership (a collapsed turn of a session that is off screen
+  // keeps its entry until the view unmounts): dropping it is exactly what
+  // would re-expand the turn on a switch back. Plain component state — no
+  // timers, dies with this ChatView instance.
   const [runOpen, setRunOpen] = createSignal<Record<string, boolean>>({});
   // Namespaced by the session that OWNS the rendered list, not by
   // props.sessionId: during the cold-open hold the rows on screen belong to
-  // the previous session and keep reading that session's state.
+  // the previous session. They keep READING that session's state, and a
+  // toggle on a held row WRITES to that same namespace — never to the
+  // entering session's, even when both carry one disclosure key.
   const runStateKey = (key: string) => `${listSessionId()}|${key}`;
   // Membership: computeRuns is the ONLY authority (hazard H1). It reads just
   // each row's info (role / parentID / error / summary), so this memo re-runs
@@ -573,11 +571,19 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
   const runs = createMemo(() => computeRuns(messages()));
   // Facts only a MULTI-row run needs from above its own rows: whether any row
   // has an activity group (the head hoists the single control outside
-  // Deferred — obligation e), the run's total activity count, and the
-  // run-wide step numbering base. Single-row runs need none of this (their
-  // control renders in-flow inside MessageParts), so their rows are NOT
-  // rescanned: a streaming part-add in a long transcript only re-walks the
-  // rows of the (few) multi-row runs.
+  // Deferred — obligation e), the run's total activity count, and the step
+  // numbering base. Two scopes to keep straight:
+  //   - WHAT is counted: one CONTIGUOUS run (a block), never the whole turn.
+  //     The count badges that block's own rows, and the base restarts at 0 in
+  //     every block — a turn split by a summary numbers "Step 1" again in its
+  //     second block. Two blocks of one turn share the disclosure key, not
+  //     these facts.
+  //   - WHAT a re-run costs: the loop VISITS every slot (cheap — one or two
+  //     field reads per standalone / single-row slot) and scans parts for the
+  //     multi-row runs ONLY, so those are the only rows whose parts this memo
+  //     tracks. A streaming part-add in a single-row run does not re-run it
+  //     at all; in a multi-row run it costs one pass over all rows' slots
+  //     plus a parts walk of the (few) multi-row runs.
   const runFacts = createMemo(() => {
     const out = new Map<number, { hasActivity: boolean; count: number; bases: number[]; steps: number }>();
     const slots = runs();
@@ -617,7 +623,7 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
     const slot = runs()[i];
     if (!slot) return;
     const k = runStateKey(slot.key);
-    setRunOpen((prev) => ({ ...prev, [k]: !(prev[k] ?? true) }));
+    setRunOpen((prev) => toggleRunOpen(prev, k));
   };
 
   function nearBottom() {
@@ -2628,7 +2634,6 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
                 index={i}
                 messageCount={() => messages().length}
                 scrollRoot={() => scrollEl}
-                lastActivityKey={lastActivityKey}
                 messageFailed={messageFailed}
                 inspected={() => msgActions.inspectId() === m.id}
                 onToggleInspect={() => msgActions.toggleInspect(m.id)}

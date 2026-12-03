@@ -33,6 +33,7 @@ import {
   lastStepPartId,
   rowElapsedTail,
   stepChipLabel,
+  toggleRunOpen,
   type RunPosition,
   type RunSlot,
 } from "../../src/components/chat/assistantRun";
@@ -323,6 +324,105 @@ describe("computeRuns — the key cannot change: the pinned traces (obligation d
   });
 });
 
+describe("toggleRunOpen — the one writer of the disclosure state (ChatView's `runOpen` record)", () => {
+  // ChatView's record, minimised: `<session>|<key>` → boolean, ABSENT = expanded.
+  const isOpen = (s: Record<string, boolean>, session: string, key: string) => s[`${session}|${key}`] ?? true;
+
+  it("stores an entry ONLY while its turn is collapsed; expanding REMOVES it — a `true` is never stored", () => {
+    const collapsed = toggleRunOpen({}, "s1|p:u1");
+    expect(collapsed).toEqual({ "s1|p:u1": false });
+    expect(isOpen(collapsed, "s1", "p:u1")).toBe(false);
+    const expanded = toggleRunOpen(collapsed, "s1|p:u1");
+    expect(expanded).toEqual({});
+    expect(Object.prototype.hasOwnProperty.call(expanded, "s1|p:u1")).toBe(false);
+    expect(isOpen(expanded, "s1", "p:u1")).toBe(true);
+  });
+
+  it("never grows with the turns toggled: 40 turns collapsed then expanded, 25 times over, ends at an EMPTY record", () => {
+    // The pre-P2-WEB-059 writer stored the NEW value on every toggle, so a
+    // turn toggled open again kept a dead `true`: one entry per toggled turn.
+    let s: Record<string, boolean> = {};
+    for (let round = 0; round < 25; round++) {
+      for (let t = 0; t < 40; t++) {
+        s = toggleRunOpen(s, `s1|p:u${t}`);
+        expect(Object.keys(s).length).toBe(t + 1); // exactly the currently-collapsed turns
+      }
+      for (let t = 0; t < 40; t++) {
+        s = toggleRunOpen(s, `s1|p:u${t}`);
+        expect(Object.keys(s).length).toBe(39 - t); // … one fewer per expand
+        expect(Object.values(s).every((v) => v === false)).toBe(true); // never a stored `true`
+      }
+      expect(s).toEqual({});
+    }
+  });
+
+  it("toggling one turn never touches another — nor the same disclosure key in ANOTHER session namespace", () => {
+    let s = toggleRunOpen({}, "s1|p:u1");
+    s = toggleRunOpen(s, "s1|p:u2");
+    s = toggleRunOpen(s, "s2|p:u1");
+    expect(s).toEqual({ "s1|p:u1": false, "s1|p:u2": false, "s2|p:u1": false });
+    s = toggleRunOpen(s, "s1|p:u2");
+    expect(s).toEqual({ "s1|p:u1": false, "s2|p:u1": false });
+    expect(isOpen(s, "s1", "p:u1")).toBe(false);
+    expect(isOpen(s, "s1", "p:u2")).toBe(true);
+    expect(isOpen(s, "s2", "p:u1")).toBe(false);
+  });
+
+  it("is pure: `prev` is never mutated and a fresh object is always returned (signals diff by reference)", () => {
+    const prev: Record<string, boolean> = Object.freeze({ "s1|p:u1": false });
+    const collapsed = toggleRunOpen(prev, "s1|p:u2");
+    expect(collapsed).not.toBe(prev);
+    expect(prev).toEqual({ "s1|p:u1": false });
+    const expanded = toggleRunOpen(prev, "s1|p:u1");
+    expect(expanded).not.toBe(prev);
+    expect(prev).toEqual({ "s1|p:u1": false });
+    expect(expanded).toEqual({});
+  });
+
+  it("[P2-WEB-059] a stored collapse survives the survival traces through the PRODUCTION writer — keys via computeRuns, state via toggleRunOpen", () => {
+    // The pinned traces above use a local Map model; this replays them with the
+    // writer ChatView really calls, so "prune by value" is shown to drop
+    // nothing a survival trace needs. `A`/`S` answer turn u1.
+    const A = (id: string) => asst(id, { parentID: "u1" });
+    const S = (id: string) => asst(id, { parentID: "u1", summary: true, agent: "compaction" });
+    let s: Record<string, boolean> = {};
+    const openIn = (session: string, rows: any[], i: number) => isOpen(s, session, computeRuns(rows)[i].key);
+    const toggleIn = (session: string, rows: any[], i: number) => {
+      s = toggleRunOpen(s, `${session}|${computeRuns(rows)[i].key}`);
+    };
+
+    // [a1, a2] → collapse the turn from its head row.
+    let rows = [A("a1"), A("a2")];
+    toggleIn("s1", rows, 0);
+    expect([openIn("s1", rows, 0), openIn("s1", rows, 1)]).toEqual([false, false]);
+
+    // evict + rehydrate: every row leaves, then the same rows come back.
+    expect(computeRuns([])).toEqual([]);
+    rows = [A("a1"), A("a2")];
+    expect([openIn("s1", rows, 0), openIn("s1", rows, 1)]).toEqual([false, false]);
+
+    // split (a barrier lands inside the run) …
+    rows = [A("a1"), S("s1"), A("a2")];
+    expect([openIn("s1", rows, 0), openIn("s1", rows, 2)]).toEqual([false, false]);
+    // … merge again, then a continuation streams in below.
+    rows = [A("a1"), A("a2"), A("a3")];
+    expect(rows.every((_m, i) => openIn("s1", rows, i) === false)).toBe(true);
+
+    // Session switch: the OTHER session's turn carries the SAME key (`p:u1`).
+    // It reads its own default (expanded); toggling it never touches s1's
+    // collapse; and s1 still reads collapsed when its rows are back.
+    const other = [user("v0"), A("b1"), A("b2")];
+    expect(openIn("s2", other, 1)).toBe(true);
+    toggleIn("s2", other, 1);
+    expect(openIn("s2", other, 1)).toBe(false);
+    expect(openIn("s1", rows, 0)).toBe(false);
+    expect(s).toEqual({ "s1|p:u1": false, "s2|p:u1": false });
+    toggleIn("s2", other, 1);
+    expect(s).toEqual({ "s1|p:u1": false });
+    expect(openIn("s1", rows, 2)).toBe(false);
+  });
+});
+
 describe("step indexing — 0 / 1 / N step pairs (D3)", () => {
   const P = (type: string, extra: Record<string, any> = {}) => ({ id: "x", type, ...extra });
   const msg = (...parts: any[]) => ({
@@ -355,6 +455,41 @@ describe("step indexing — 0 / 1 / N step pairs (D3)", () => {
     const idx = indexSteps(m);
     expect(idx.has("p0")).toBe(false);
     expect(idx.get("p1")).toBe(1);
+  });
+
+  it("[P2-WEB-059] a REPEATED step-finish is an orphan too — numberless, never a second copy of the closed step's number", () => {
+    // Degraded input only (upstream pairs start / finish). The open-step index
+    // used to be never cleared, so the finish AFTER a closed pair took the
+    // closed step's number again — a wrong "Step 1" on a marker that closes
+    // nothing. Healthy input is unchanged (asserted below, byte for byte).
+    const repeated = msg(P("step-start"), P("step-finish"), P("step-finish", { tokens: { input: 7 } }));
+    const idx = indexSteps(repeated);
+    expect(idx.get("p0")).toBe(1);
+    expect(idx.get("p1")).toBe(1);
+    expect(idx.has("p2")).toBe(false);
+    // The numberless fallback is the degraded-input rule: a bare `Step` that
+    // still carries its own buckets — non-empty, never a wrong number (INV-7).
+    expect(stepChipLabel(repeated.parts.p2, { index: idx.get("p2") })).toBe("Step · in 7");
+
+    // Unpaired by distance: a late finish after an intervening part.
+    const late = msg(P("step-start"), P("step-finish"), P("tool"), P("step-finish"));
+    expect([...indexSteps(late).keys()]).toEqual(["p0", "p1"]);
+    // Two leading orphans: neither is numbered.
+    expect(indexSteps(msg(P("step-finish"), P("step-finish"))).size).toBe(0);
+
+    // HEALTHY INPUT — unchanged by the fix:
+    //   pairs still number 1 / 1 / 2 / 2 …
+    const pairs = msg(P("step-start"), P("step-finish"), P("tool"), P("step-start"), P("step-finish"));
+    expect([...indexSteps(pairs).values()]).toEqual([1, 1, 2, 2]);
+    //   … an in-flight trailing start stays open and numbered …
+    const inFlight = msg(P("step-start"), P("step-finish"), P("step-start"));
+    expect([...indexSteps(inFlight).values()]).toEqual([1, 1, 2]);
+    //   … the numbering continues from `base` …
+    expect([...indexSteps(pairs, 7).values()]).toEqual([8, 8, 9, 9]);
+    //   … and a pair AFTER an orphan still gets its own number.
+    const afterOrphan = msg(P("step-start"), P("step-finish"), P("step-finish"), P("step-start"), P("step-finish"));
+    const after = indexSteps(afterOrphan);
+    expect(afterOrphan.partOrder.map((pid) => after.get(pid))).toEqual([1, 1, undefined, 2, 2]);
   });
 
   it("finds the row's LAST step marker (the elapsed carrier) and isStepPart", () => {

@@ -57,7 +57,6 @@ export interface MessageRowProps {
   messageCount: Accessor<number>;
   // scrollEl for the Deferred IntersectionObserver root.
   scrollRoot: Accessor<HTMLElement | undefined>;
-  lastActivityKey: Accessor<string | null>;
   messageFailed: Accessor<boolean>;
   // inspectId() === message.id (computed in ChatView).
   inspected: Accessor<boolean>;
@@ -301,7 +300,6 @@ export function MessageRow(props: MessageRowProps) {
         <MessageParts
           m={props.message}
           isLastMessage={() => props.index() === props.messageCount() - 1}
-          lastActivityKey={props.lastActivityKey}
           failed={props.messageFailed}
           run={props.run}
           onToggleRun={props.onToggleRun}

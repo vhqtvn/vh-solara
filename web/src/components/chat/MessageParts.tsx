@@ -104,7 +104,6 @@ export function groupParts(m: any): RenderItem[] {
 export function MessageParts(props: {
   m: any;
   isLastMessage: () => boolean;
-  lastActivityKey: () => string | null;
   // F-SHAPE-B: session-level hydration failed (state.messagesError[sid]). Drives
   // the failed variant of the partless placeholder so a failed hydration is
   // EXPLICIT (an error hint) rather than an infinite loading spinner.
@@ -117,8 +116,11 @@ export function MessageParts(props: {
   onToggleRun?: () => void;
 }) {
   const run = () => props.run?.() ?? STANDALONE_RUN;
-  // The control is hoisted into the row chrome for every row of a multi-row
-  // run → all of this row's groups render headless.
+  // TRUE for EVERY row of a multi-row run — the head and each continuation
+  // alike: the run's ONE control lives in the head row's chrome (MessageRow),
+  // so no group of any of its rows renders an in-flow head. FALSE for a
+  // single-row run and for a bare MessageParts (STANDALONE_RUN): there the
+  // FIRST activity group hosts the in-flow control (see showHead / firstActivityKey).
   const hoisted = () => isMultiRow(run().slot);
   let cache = new Map<string, RenderItem>();
   const items = createMemo(() => {
@@ -226,7 +228,6 @@ export function MessageParts(props: {
               parts={it.parts}
               settled={settled()}
               tailId={tailId()}
-              isLast={it.parts[0]?.id === props.lastActivityKey()}
               open={run().open}
               onToggle={props.onToggleRun ?? (() => {})}
               showHead={!hoisted() && it.key === firstActivityKey()}

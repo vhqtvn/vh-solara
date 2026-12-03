@@ -521,9 +521,6 @@ export function ActivityGroup(props: {
   parts: Part[];
   settled: boolean;
   tailId?: string | null;
-  // Kept from the pre-grouping API (ChatView's lastActivityKey memo). Advisory
-  // only — the disclosure state is the run's `open`, never a per-group default.
-  isLast?: boolean;
   open: boolean;
   onToggle: () => void;
   showHead: boolean;

@@ -122,7 +122,12 @@ goes) and a mid-stream append all resolve to the one state; `computeRuns` is a
 pure one-argument function; and the minted / carried-key machinery is DELETED,
 not dormant. The mounted suite adds the session switch: a turn collapsed on
 session A is still collapsed after a switch to session B (through B's cold-open
-hold) and back to A.
+hold) and back to A. The mounted suite also pins: evict + re-add (the rows
+leave the DOM and the turn returns as new objects, still collapsed); the WRITE
+direction of a toggle on a held row during the cold open (it lands in the
+owning session's state, never in the entering session's — even when both carry
+one disclosure key); and that each block of a split turn restarts its Step
+numbering at 1.
 
 ## What a run renders (design O3 — stable sibling rows)
 
@@ -185,7 +190,12 @@ tools + reasoning only.
   the key from "The disclosure key" above): one per assistant TURN, default
   expanded. A turn you collapsed stays collapsed across an older-row prepend,
   a head removal, a continuation appended mid-stream, revert → unrevert, and a
-  session switch. Plain component state: no timers, dies with the view.
+  session switch. Plain component state: no timers, dies with the view. An
+  entry is stored only while its turn is collapsed (`assistantRun.toggleRunOpen`
+  is the one writer; expanding removes the entry), so the record holds the
+  currently-collapsed turns rather than one entry per toggled turn. It is never
+  pruned by membership: a collapsed turn of a session that is off screen keeps
+  its entry until the view dies — that entry is what a switch back restores.
 - `<sessionID>` there is the session that OWNS the rows being rendered, not
   the session selected in the URL: while `ChatView` still holds the previous
   session's rows during a cold open, those rows keep reading their own
@@ -241,7 +251,8 @@ Step n · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 4
   `tokens.cache_read` / `cache_write` are recognised (nested wins).
 - **Degraded input** (explicit fallback): a missing / non-object / all-zero /
   garbage `tokens` yields the bare `Step` (+ number when known); an unknown step
-  number (an orphan `step-finish` with no preceding `step-start`) is omitted.
+  number (an orphan `step-finish`: no `step-start` precedes it, or the step it
+  would close was already closed — a repeated finish) is omitted.
   The label is ALWAYS non-empty (INV-7).
 - **Step number**: run-wide — each `step-start` increments from the
   `step-start`s of the run's EARLIER rows; a `step-finish` takes the number of
@@ -320,10 +331,10 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 |---|---|---|
 | ARG-1 | every message stays its own `.msg[data-mid]` direct child of `.chat-content`; no wrapper / synthetic message; row element refs stable | `ChatViewAssistantRun.test.tsx`; `ChatViewMessageRowIdentity.test.tsx` (byte-unchanged) |
 | ARG-2 | ONE Assistant head + ONE control per run; both rows' groups present | `ChatViewAssistantRun.test.tsx`; `assistant-run.spec.ts` |
-| ARG-3 | ONE disclosure state per TURN, keyed `p:<parentID>` (`m:<id>` only for a row without a parentID) — derived from the row alone, no ordinal / suffix / memory — so it survives an older-row prepend of ANY shape, a head removal, a mid-stream append, revert → unrevert, a removed row returning behind a new barrier, a split, a merge and a session switch; non-contiguous blocks of one turn share the state by design | `assistantRun.test.ts` (the four pinned traces, pure); `ChatViewAssistantRun.test.tsx` (collapsed stays collapsed: the same traces mounted, split / merge, session switch) |
+| ARG-3 | ONE disclosure state per TURN, keyed `p:<parentID>` (`m:<id>` only for a row without a parentID) — derived from the row alone, no ordinal / suffix / memory — so it survives an older-row prepend of ANY shape, a head removal, a mid-stream append, revert → unrevert, a removed row returning behind a new barrier, a split, a merge and a session switch; non-contiguous blocks of one turn share the state by design | `assistantRun.test.ts` (the four pinned traces, pure, on a local key model; one composite survival trace — evict + rehydrate, split, merge, a mid-stream append, a session switch — replayed through the production `toggleRunOpen` writer); `ChatViewAssistantRun.test.tsx` (collapsed stays collapsed: the same traces mounted, split / merge, session switch, evict + re-add, and the write direction of a toggle on a held row) |
 | ARG-4 | the five membership barriers never merge | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` (must-not-merge) |
-| ARG-5 | Step chip: explicit buckets, never `total`, no sums, nested + flat cache, degraded non-empty (INV-7) | `assistantRun.test.ts`; `PartRenderContract.test.tsx` |
-| ARG-6 | elapsed is row-level, once per row, on the last marker; `round elapsed` for >1 step pair; no ticking | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` |
+| ARG-5 | Step chip: explicit buckets, never `total`, no sums, nested + flat cache, degraded non-empty (INV-7; an orphan — leading or repeated — `step-finish` is numberless) | `assistantRun.test.ts`; `PartRenderContract.test.tsx`; `ChatViewAssistantRun.test.tsx` (a repeated finish, mounted) |
+| ARG-6 | elapsed is row-level, once per row, on the last marker; `round elapsed` for >1 step pair; no ticking | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` (a row with several step pairs, completed and in flight) |
 | ARG-7 | header `costLabel` untouched and not unified with the chip wording | `ChatViewAssistantRun.test.tsx` (`.msg-cost` pin); `assistant-run.spec.ts` |
 | ARG-8 | the control stays reachable when the head row is Deferred or has no activity group | `ChatViewAssistantRun.test.tsx` (obligation e) |
 | ARG-9 | per-message copy / inspect / fork and the inspect panel stay per row | `ChatViewAssistantRun.test.tsx`; `ChatViewCopyGestureEdge` / `ChatViewCopyHold` (byte-unchanged) |
@@ -337,9 +348,12 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 
 - `computeRuns` re-runs only on list / `info` changes. Run-level facts for
   multi-row runs (`runFacts` in `ChatView`: has-activity, activity count,
-  step base) re-scan ONLY the rows of multi-row runs, so a streaming part-add in
-  a long transcript never re-walks all history. Single-row runs compute their
-  control count inside their own `MessageParts`.
+  step base — per contiguous block) visit every slot of the list but walk
+  parts for the multi-row runs ONLY, so those are the only rows whose parts
+  the memo tracks: a streaming part-add in a single-row run does not re-run
+  it, and in a multi-row run it costs one pass over the slots plus that parts
+  walk. Single-row runs compute their control count inside their own
+  `MessageParts`.
 - There is no key memory: `computeRuns` keeps nothing between calls, so a
   recomputation is linear in the list and allocates only the slot list.
 - The control sits outside `Deferred` when hoisted — it is cheap static chrome.

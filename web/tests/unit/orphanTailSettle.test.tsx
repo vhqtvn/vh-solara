@@ -144,7 +144,6 @@ describe("MessageParts — orphan tail record (post-stamp) renders settled", () 
       <MessageParts
         m={stampedOrphan().byId["mOrphan"]}
         isLastMessage={() => true}
-        lastActivityKey={() => null}
         failed={() => false}
       />
     ));
@@ -171,7 +170,6 @@ describe("MessageParts — orphan tail record (post-stamp) renders settled", () 
       <MessageParts
         m={sm.byId["mOrphan"]}
         isLastMessage={() => true}
-        lastActivityKey={() => null}
         failed={() => false}
       />
     ));
@@ -229,7 +227,6 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
       <MessageParts
         m={sm.byId["mOrphan"]}
         isLastMessage={() => false}
-        lastActivityKey={() => null}
         failed={() => false}
       />
     ));
@@ -246,7 +243,6 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
       <MessageParts
         m={sm.byId["mOrphan"]}
         isLastMessage={() => true}
-        lastActivityKey={() => null}
         failed={() => false}
       />
     ));
@@ -267,7 +263,6 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
       <MessageParts
         m={sm.byId["mOrphan"]}
         isLastMessage={isLast}
-        lastActivityKey={() => null}
         failed={() => false}
       />
     ));
@@ -297,7 +292,6 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
       <MessageParts
         m={sm.byId["mOrphan"]}
         isLastMessage={isLast}
-        lastActivityKey={() => null}
         failed={() => false}
       />
     ));
@@ -337,7 +331,6 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
         <MessageParts
           m={sm.byId["mDone"]}
           isLastMessage={isLast}
-          lastActivityKey={() => null}
           failed={() => false}
         />
       ));
@@ -354,7 +347,6 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
         <MessageParts
           m={sm.byId["mUser1"]}
           isLastMessage={isLast}
-          lastActivityKey={() => null}
           failed={() => false}
         />
       ));
@@ -373,7 +365,7 @@ describe("MessageParts — positional settlement of mid-history orphans (O-C)", 
     const v2 = midHistorySession(20, true);
     const [msg, setMsg] = createSignal(v1.byId["mOrphan"]);
     const { container } = render(() => (
-      <MessageParts m={msg()} isLastMessage={() => false} lastActivityKey={() => null} failed={() => false} />
+      <MessageParts m={msg()} isLastMessage={() => false} failed={() => false} />
     ));
     expect(container.textContent).toContain(ORPHAN_TEXT);
     setMsg(v2.byId["mOrphan"]);

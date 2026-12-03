@@ -147,6 +147,30 @@ function fill(out: RunSlot[], i: number, j: number, key: string): void {
   }
 }
 
+/** The ONE writer of the disclosure state — ChatView's `runOpen` record, keyed
+ *  `<list-owning session id>|<RunSlot.key>`. Absent reads EXPANDED (the
+ *  default), so an entry exists ONLY while its turn is collapsed: collapsing
+ *  stores `false`, expanding REMOVES the entry (a `true` is never stored). The
+ *  record therefore holds exactly the currently-collapsed turns instead of
+ *  accumulating one entry per toggled turn.
+ *
+ *  WHY IT PRUNES BY VALUE AND NEVER BY MEMBERSHIP: nothing here reads the
+ *  transcript. A stored collapse is dropped by exactly one event — the user
+ *  expanding that turn — so it survives every trace the key survives (see
+ *  RunSlot.key: prepend, head removal, revert, split, merge, evict +
+ *  rehydrate, session switch and back). The cost, accepted: a collapsed turn
+ *  of a session that is off screen keeps its entry until the view unmounts —
+ *  that entry IS what "collapsed on A, switch to B and back" is made of.
+ *  Pure: `prev` is never mutated. */
+export function toggleRunOpen(prev: Record<string, boolean>, key: string): Record<string, boolean> {
+  if (prev[key] === false) {
+    const next = { ...prev };
+    delete next[key];
+    return next;
+  }
+  return { ...prev, [key]: false };
+}
+
 /** Rows disclosed by an Activity group: tools + reasoning. Step chips are
  *  bookkeeping markers, not activity, so they never inflate the count. */
 export function activityCount(parts: readonly any[] | undefined): number {
@@ -170,8 +194,13 @@ export function countStepStarts(m: any): number {
 
 /** Run-wide step numbering: each step-start increments from `base` (the
  *  step-starts of the run's EARLIER rows); a step-finish takes the number of
- *  the step it closes. An orphan step-finish (no preceding step-start) gets no
- *  number — the label degrades to a bare "Step", never to nothing. */
+ *  the step it closes. An orphan step-finish gets no number — the label
+ *  degrades to a bare "Step", never to nothing. Orphan = no step is open when
+ *  the finish arrives: no step-start precedes it, or the step it would close
+ *  was already closed. The finish that consumes a step clears the open-step
+ *  index, so a REPEATED step-finish is numberless instead of repeating the
+ *  previous number (degraded input only — upstream pairs start and finish, so
+ *  healthy input numbers exactly as before). */
 export function indexSteps(m: any, base = 0): Map<string, number> {
   const out = new Map<string, number>();
   let n = base;
@@ -185,6 +214,7 @@ export function indexSteps(m: any, base = 0): Map<string, number> {
       out.set(pid, n);
     } else if (p.type === "step-finish" && open !== null) {
       out.set(pid, open);
+      open = null;
     }
   }
   return out;
