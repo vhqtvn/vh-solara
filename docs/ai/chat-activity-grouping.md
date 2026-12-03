@@ -1,0 +1,354 @@
+# Assistant-run grouping and Step chips
+
+Durable guidance for the chat transcript's **assistant-run grouping** (one
+Assistant block + one shared Activity disclosure for the assistant rows of one
+logical turn) and the **Step chips** (explicit token buckets + the row elapsed).
+
+- Code: `web/src/components/chat/assistantRun.ts` (pure policy — the ONLY
+  run-membership authority and the ONLY Step-chip wording source),
+  `chat/MessageParts.tsx`, `chat/MessageRow.tsx`, `Part.tsx`, `ChatView.tsx`.
+- Tests: `web/tests/unit/assistantRun.test.ts` (pure policy),
+  `web/tests/unit/ChatViewAssistantRun.test.tsx` (mounted DOM contract),
+  `web/tests/e2e/assistant-run.spec.ts` (real browser: the shared toggle).
+- Fixture: session `rungrp` in `pkg/fixtures/opencode.go`.
+
+## Why
+
+OpenCode stamps every assistant message with the REQUIRED message-level
+`parentID` — the user message it answers — and splits ONE logical turn into
+several assistant rows whenever the model continues after a tool round-trip
+(e.g. a long `task` call returns and the model continues with Thinking + a
+`compress` call in a NEW row). Before the grouping each row rendered its own
+Assistant head, its own Activity group and its own Step chips, so one turn read
+as two or more separate Assistant blocks.
+
+The row split is upstream bookkeeping, not a user-facing boundary. The grouping
+makes one logical turn read as one block **while preserving every underlying
+message's identity**: nothing is merged, flattened, re-keyed or wrapped.
+
+## The grouping rule (membership)
+
+A **run** is a maximal sequence of CONTIGUOUS rows in one session's transcript
+that all satisfy `isRunEligible(info)` and share the same `info.parentID`.
+
+A row is run-eligible iff it is an assistant row carrying a non-empty string
+`parentID` and nothing that makes it a boundary:
+
+| Boundary (never merges across) | Why |
+|---|---|
+| a non-assistant row (user row between — queued input) | a new user row starts a new turn; the next assistant rows carry the new row's id as `parentID` |
+| a `parentID` change | a different turn |
+| `info.error` (covers the never-started refinement, which is error-based) | an error-bearing row is a terminal of its own |
+| `info.summary === true` | a compaction summary row (agent/mode `compaction`) carries the SAME `parentID` as the loop rows around it and is still a boundary (F3 H1-ADV-1) |
+| no `parentID` (legacy rows) | standalone |
+
+Child sessions are separate transcripts (separate `messages[sessionID]` lists)
+and are never flattened into a parent run.
+
+Membership is purely positional and is recomputed on every list change — so
+`message.removed`, revert, and an older-row prepend (Load older) all recompute
+it. `computeRuns(messages)` is a pure function of the list: it reads only each
+row's `info` (role / parentID / error / summary) and its `id`, never part
+content, and keeps nothing between calls.
+
+### The disclosure key
+
+Each run carries the key of its disclosure state, and the key is derived from
+the row ALONE (below, a *block* means a run — one contiguous sequence):
+
+- `p:<parentID>` for an assistant row with a non-empty string `parentID`
+  (run member or boundary row alike);
+- `m:<message id>` otherwise — a standalone row without a `parentID` (legacy
+  rows), and any non-assistant row.
+
+Nothing else: no ordinal, no `#<n>` suffix, no memory, nothing minted or
+carried. The key is never the run's first message id — that changes on an
+older-row prepend and on a head removal, which would silently reset the
+disclosure state.
+
+**Why so simple — and what it costs.** The first three commit reviews of this
+change blocked on ONE class of defect, three times over, in key schemes that
+tried to give every *visible block* its own stable key:
+
+- a positional `#<n>` ordinal re-keyed the resident run when an earlier
+  same-parent segment loaded above a summary barrier (review 1);
+- a key carried by member identity let a returning head row claim a key ahead
+  of the run that stayed (review 2);
+- a two-phase, resident-first resolution still let one resident span take a
+  *returning* member's remembered key away from a different, unchanged
+  resident span — `[a1,a2] → [a2] → [b,s1,a2] → [a1,b,s1,a2]` (review 3).
+
+Every such scheme has to decide who owns a key when membership changes, and
+every ordering rule has a trace that defeats it. So the key is not per visible
+block but per **turn**: it is the `parentID`. A key that depends on one row's
+own `info` cannot change for that row, so no membership churn — an older-row
+prepend, a head removal, an evict + rehydrate, a split, a merge, a session
+switch — can re-key a run, and none can re-expand a turn you collapsed.
+
+The trade is deliberate and accepted (AGENTS.md: the simpler boundary;
+deterministic over "smart"):
+
+> Non-contiguous blocks of the SAME turn — split by a boundary row that carries
+> the same `parentID` (a compaction summary, an error / never-started row) —
+> share ONE disclosure state. Each block still renders its own control; toggling
+> any of them moves every block of the turn.
+
+That includes the boundary row itself when it is an assistant row carrying the
+same `parentID` and has activity of its own (a summary row with tool or
+reasoning parts): its in-flow control is one more handle on the turn's state.
+
+What stays per block: the control's badge and the Step numbers — a block's
+activity count and step base are computed from that block's own rows only
+(`runFacts` in `ChatView` is keyed per block).
+
+### The key cannot change — the pinned traces
+
+`assistantRun.test.ts` (pure) asserts the key of every same-parent block before
+AND after each pass, and `ChatViewAssistantRun.test.tsx` (mounted) asserts a
+collapsed turn stays collapsed through each one. `a*` and `b` are assistant rows
+of turn `u1`, `s1` a summary row of the same turn (a barrier), `u1` the user
+row; each arrow is one recomputation:
+
+| # | Trace | Pinned result |
+|---|---|---|
+| i | review 1 — `[a3,a4]` → `[u1,a1,s1,a3,a4]`: an older-row prepend loads an earlier same-parent segment above the summary barrier | every assistant row of the turn stays `p:u1`; both blocks read the ONE (collapsed) state |
+| ii | review 2 — `[a1,a2]` → `[a2]` → `[a1,s1,a2]`: the head row leaves and returns behind a new barrier | `a2` is never re-keyed and stays collapsed; the returning block reads the same state |
+| iii | review 3 — `[a1,a2]` → `[a2]` → `[b,s1,a2]` → `[a1,b,s1,a2]`: a returning row joins ANOTHER resident block above the barrier | the unchanged resident block keeps `p:u1` and its collapsed state; no key is stolen, none is minted |
+| iv | head removal then return — `[a1,a2,a3]` → `[a2,a3]` → `[a1,a2,a3]`: no barrier | `p:u1` throughout, collapsed throughout |
+
+Also pinned: evict + rehydrate (rows leave the list and return under their
+original ids), a split (a barrier appears inside a block), a merge (the barrier
+goes) and a mid-stream append all resolve to the one state; `computeRuns` is a
+pure one-argument function; and the minted / carried-key machinery is DELETED,
+not dormant. The mounted suite adds the session switch: a turn collapsed on
+session A is still collapsed after a switch to session B (through B's cold-open
+hold) and back to A.
+
+## What a run renders (design O3 — stable sibling rows)
+
+```
+ASSISTANT @build model time cost ⓘ [copy inspect fork]   ← ONE head (the head row)
+⌄ Activity 4                                              ← ONE control
+│ Step 1                                                  ┐
+│ Thinking                                                │ head row's group
+│ ● Agent Task search the codebase              4.6s      │
+│ Step 1 · in 1.2k · out 340 · … · elapsed 5s             ┘
+│ Step 2                                                  ┐
+│ Thinking                                                │ continuation row's group
+│ ● Compress compress                                 0.6s │ (no head chrome)
+│ Step 2 · in 900 · out 120 · … · elapsed 1s             ┘
+                                        [copy inspect fork] ← the continuation row's OWN actions
+```
+
+- Every message stays its own `.msg[data-mid]` row and a DIRECT child of
+  `.chat-content` — no wrapper element, no synthetic/representative message.
+  Row elements keep their reference across updates (the row-identity contract
+  `ChatViewMessageRowIdentity.test.tsx` pins, byte-unchanged).
+- A **continuation** row drops ONLY the redundant head chrome (role / agent /
+  model / time / cost / perf + the head-hosted actions). Its parts, its own
+  per-message actions and its inspect panel remain, in its own row. Rows carry
+  `data-run-pos="standalone|head|continuation"`.
+- Per-message actions (copy / inspect / fork) stay per message: in the
+  `.msg-head` of a standalone or head row; INLINE at the end of a continuation
+  row (right-aligned, same `.msg-actions` hover / touch affordance). On a
+  fine pointer the inline bar is hover-revealed but still reserves its
+  ~22px row — the one visible cost of keeping the actions per message.
+- Navigation, completion stamping and read anchors keep original message ids /
+  last-message semantics: the turn navigator counts USER turns, anchors are
+  `[data-mid]` ids, nothing reads the head chrome.
+
+### The Activity group
+
+`groupParts(m)` (`chat/MessageParts.tsx`) folds consecutive
+tool / reasoning / step-start / step-finish parts into one **activity** item.
+A member stretch becomes an activity group iff it holds at least one tool OR
+more than one reasoning part; otherwise every member renders inline (a lone
+Thinking, lone Step chips) — identical to the pre-grouping shape for
+tool/reasoning-only inputs. Keys stay compositions of part ids (the streaming
+key-stability invariant `groupParts.test.ts` pins).
+
+Consequences for the common row shapes:
+
+| Row parts | Renders |
+|---|---|
+| `step-start, reasoning, tool, step-finish` | ONE activity group (chips inside the shared disclosure) |
+| `step-start, reasoning, step-finish` (think, then answer) | all inline — unchanged |
+| `step-start, text, step-finish` (plain answer) | inline chips around the prose — unchanged |
+| `step-start, text, tool, step-finish` | inline start chip → prose → ONE activity group (tool + finish chip inside) |
+
+Step chips are bookkeeping markers, not activity: the control's badge counts
+tools + reasoning only.
+
+## One disclosure state per turn
+
+- The state lives in `ChatView` (`runOpen`, keyed `<sessionID>|<key>`, with
+  the key from "The disclosure key" above): one per assistant TURN, default
+  expanded. A turn you collapsed stays collapsed across an older-row prepend,
+  a head removal, a continuation appended mid-stream, revert → unrevert, and a
+  session switch. Plain component state: no timers, dies with the view.
+- `<sessionID>` there is the session that OWNS the rows being rendered, not
+  the session selected in the URL: while `ChatView` still holds the previous
+  session's rows during a cold open, those rows keep reading their own
+  session's state (pinned by the mounted session-switch test).
+- `ActivityGroup` owns NO open state (`open` / `onToggle` are props). Every
+  group of the turn — across rows, and across the blocks a boundary row split
+  off — discloses together.
+- WHERE the control renders — one per run:
+  - single-row run: in-flow at the row's FIRST activity group — the same
+    place the control had before this change. Every LATER group of the row is
+    headless under the same one state: a row shaped tool → text → tool shows
+    ONE control for the whole row and both stretches disclose together (the
+    prose between them is not activity and stays put). That is a deliberate
+    consequence of ONE state per turn (D2 / H3) — before this change each
+    group of such a row had its own head and its own state. Pinned by
+    `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches");
+  - multi-row run: HOISTED into the head row's chrome, between `.msg-head` and
+    the Deferred body (`MessageRow` → `ActivityHead`), so it is reachable even
+    when the head row's body is not mounted or the head row has no activity
+    group of its own (F3 H3-ADV-2 / obligation e). Every group of the run is
+    then headless (`.activity.headless`, no vertical margins — the rows read as
+    one continuous list);
+  - a turn split into several runs: each run gets its own control by the two
+    rules above, and every one of them drives the turn's ONE state.
+- Hooks for tests / inspection: `[data-activity-head]` (+ `aria-expanded`),
+  `[data-activity]` on each group, `data-run-pos` on rows. CSS-module class
+  names are hashed in the built SPA — do not select on them.
+
+## Step chips — what the metrics mean
+
+Step parts carry NO time upstream (`StepStartPart` / `StepFinishPart` have no
+`time`), and `step-finish.tokens` is
+`{total?, input, output, reasoning, cache: {read, write}}` (nested cache).
+Message-level `tokens` is the LAST step's usage.
+
+The chip wording comes ONLY from `stepChipLabel(part, ctx)`:
+
+```
+Step n                                            (step-start)
+Step n · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s
+```
+
+- **Explicit buckets only**: `in` = `tokens.input`, `out` = `tokens.output`,
+  `reasoning` = `tokens.reasoning`; cache read / cache write are labelled
+  separately and never folded into the input bucket. Buckets > 0 only.
+- **NEVER `total`**: it is the sum of the other buckets — a top-level sum
+  double-counts it. (The pre-grouping label summed every numeric top-level
+  field — `total` included, so input, output and reasoning were counted twice
+  — and skipped the nested cache map entirely, a plain object coercing to
+  `NaN` → `0`; it read `951,260 tok` for the fixture's row 1.)
+- **No cross-step or per-run sums** — each chip reads only its own part.
+- **Both cache shapes**: nested `tokens.cache.{read,write}` and flat
+  `tokens.cache_read` / `cache_write` are recognised (nested wins).
+- **Degraded input** (explicit fallback): a missing / non-object / all-zero /
+  garbage `tokens` yields the bare `Step` (+ number when known); an unknown step
+  number (an orphan `step-finish` with no preceding `step-start`) is omitted.
+  The label is ALWAYS non-empty (INV-7).
+- **Step number**: run-wide — each `step-start` increments from the
+  `step-start`s of the run's EARLIER rows; a `step-finish` takes the number of
+  the step it closes.
+- **Elapsed is ROW-level** (`info.time.created → info.time.completed`), rendered
+  ONCE per row on the row's LAST step marker, never per step: `elapsed X` when
+  the row holds at most one step pair, `round elapsed X` when it holds more (so
+  it is never read as a per-step duration). An in-flight row (not settled, no
+  completion) reads `running`; a settled row WITHOUT a completion (a
+  mid-history orphan) or with a clock skew claims nothing. No live ticking. A
+  row without any step marker carries no elapsed chip — the header keeps its
+  own time / cost metrics.
+- The chip label WRAPS (never truncates): the generic marker ellipsis hid the
+  trailing elapsed / cache buckets in a real browser.
+- The HEADER token basis is untouched and deliberately NOT unified with the
+  chip's: `messageMeta.costLabel` keeps showing `$cost · (input+output) tok`
+  per message. Two vocabularies for two questions (turn cost vs. step buckets).
+
+`fmtTok` is mirrored from `usage.ts` locally (the helper stays import-free);
+`assistantRun.test.ts` pins the parity.
+
+### `time.completed` has several writers — the elapsed helper is writer-agnostic
+
+`rowElapsedTail` reports the stamp, whichever writer set it. When reading an
+elapsed, know that a synthesized stamp is the SYNTHESIS time, not necessarily
+the model's real end (for the last row of a session this can overstate by the
+race window). Every writer class:
+
+1. **OpenCode's own run lifecycle** (authoritative; opencode v1.18.14):
+   `packages/opencode/src/session/prompt.ts:364` and `:396`
+   (`assistantMessage.time.completed = Date.now()` — the loop's end / abort
+   paths), `prompt.ts:533-536` (a shell tool's uninterruptible `finish`:
+   stamp-if-missing), `prompt.ts:1203-1209`
+   (`finalizeInterruptedAssistant`: stamp-if-missing on an AbortError-bearing
+   row when a new prompt starts), and
+   `packages/opencode/src/session/processor.ts:595` (tool-abort cleanup).
+2. **Browser reducer `stampCompletionIfIdle`** —
+   `web/src/sync/reducers.ts:81-92`: the cross-stream completion bridge. When a
+   session's activity is idle and its LAST assistant message lacks
+   `completed`, stamps `completed: Date.now()`. Called from the discrete
+   `activity{state:idle}` path and the snapshot path (`reconcile.ts`).
+3. **Browser abort path `markSessionIdle`** — `web/src/sync/actions.ts:705-717`:
+   the `/vh/abort` path sets the session idle and stamps the last assistant
+   message's `completed: Date.now()` if missing.
+4. **Go interrupted sweep** — `pkg/state/interrupted_sweep.go:285-314`
+   (`mergeInterruptedMarkerInfo`): an instance that died mid-turn gets
+   `time.completed = <stored ms>` plus a synthetic `error`
+   (`InterruptedTurnErrorName`) merged into the message body. The row is
+   error-bearing, so it is a run boundary and renders standalone.
+
+(`pkg/state/never_started.go:232` `mergeNeverStartedInfo` re-marshals a body
+too but writes the error marker only — it is NOT a `time.completed` writer.)
+
+The Go aggregator/store is otherwise a raw pass-through of upstream message
+info bytes: `info.parentID` reaches the SPA with no Go or types change.
+
+## Compatibility rules
+
+- **Zero-pair rows** (no step markers): unchanged; no elapsed chip.
+- **Unpaired `step-start`** (abort before `step-finish`, or a partial load):
+  the chip still renders (inside the row's Activity group when the row has
+  one) and IS the row's elapsed carrier.
+- **Removal / revert**: membership recomputes; a continuation becomes the head
+  and inherits the run's control. An un-reverted row returns under its original
+  id and reads the turn's state again (its key is its `parentID`); a removed row
+  that returns BEHIND a new barrier forms a run of its own that reads the same,
+  shared state. No key is ever minted or handed to a different turn.
+- **Compaction**: the summary row splits the run into separate blocks.
+- **Queued user input**: the new user row ends the run; the next assistant rows
+  carry the new `parentID`.
+- **Child sessions** are never flattened.
+
+## Invariants (each pinned by a named test)
+
+| # | Invariant | Pinned by |
+|---|---|---|
+| ARG-1 | every message stays its own `.msg[data-mid]` direct child of `.chat-content`; no wrapper / synthetic message; row element refs stable | `ChatViewAssistantRun.test.tsx`; `ChatViewMessageRowIdentity.test.tsx` (byte-unchanged) |
+| ARG-2 | ONE Assistant head + ONE control per run; both rows' groups present | `ChatViewAssistantRun.test.tsx`; `assistant-run.spec.ts` |
+| ARG-3 | ONE disclosure state per TURN, keyed `p:<parentID>` (`m:<id>` only for a row without a parentID) — derived from the row alone, no ordinal / suffix / memory — so it survives an older-row prepend of ANY shape, a head removal, a mid-stream append, revert → unrevert, a removed row returning behind a new barrier, a split, a merge and a session switch; non-contiguous blocks of one turn share the state by design | `assistantRun.test.ts` (the four pinned traces, pure); `ChatViewAssistantRun.test.tsx` (collapsed stays collapsed: the same traces mounted, split / merge, session switch) |
+| ARG-4 | the five membership barriers never merge | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` (must-not-merge) |
+| ARG-5 | Step chip: explicit buckets, never `total`, no sums, nested + flat cache, degraded non-empty (INV-7) | `assistantRun.test.ts`; `PartRenderContract.test.tsx` |
+| ARG-6 | elapsed is row-level, once per row, on the last marker; `round elapsed` for >1 step pair; no ticking | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` |
+| ARG-7 | header `costLabel` untouched and not unified with the chip wording | `ChatViewAssistantRun.test.tsx` (`.msg-cost` pin); `assistant-run.spec.ts` |
+| ARG-8 | the control stays reachable when the head row is Deferred or has no activity group | `ChatViewAssistantRun.test.tsx` (obligation e) |
+| ARG-9 | per-message copy / inspect / fork and the inspect panel stay per row | `ChatViewAssistantRun.test.tsx`; `ChatViewCopyGestureEdge` / `ChatViewCopyHold` (byte-unchanged) |
+| ARG-10 | `groupParts` keys stay part-id compositions (streaming stability) | `groupParts.test.ts` |
+| ARG-11 | no `mask-image` / `backdrop-filter` / `contain` on the chat surface; CSS only in co-located modules | by inspection (`Part.module.css`, `chat/MessageRow.module.css`); AGENTS.md web-perf rules |
+| ARG-12 | Go stays a raw pass-through; the fixture seed is purely additive | `pkg/fixtures/opencode_run_grouping_test.go` |
+| ARG-13 | the real shared toggle collapses / expands BOTH rows' activity (real browser outcome) | `assistant-run.spec.ts` (lane 6) |
+| ARG-14 | ONE row with several activity stretches keeps ONE control for the whole row: every stretch discloses together, the prose between them stays visible and in place, the badge counts the whole row | `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches") |
+
+## Performance notes
+
+- `computeRuns` re-runs only on list / `info` changes. Run-level facts for
+  multi-row runs (`runFacts` in `ChatView`: has-activity, activity count,
+  step base) re-scan ONLY the rows of multi-row runs, so a streaming part-add in
+  a long transcript never re-walks all history. Single-row runs compute their
+  control count inside their own `MessageParts`.
+- There is no key memory: `computeRuns` keeps nothing between calls, so a
+  recomputation is linear in the list and allocates only the slot list.
+- The control sits outside `Deferred` when hoisted — it is cheap static chrome.
+- New CSS is layout-only (margins, text wrapping). Step chips wrap rather than
+  truncate; no mask / backdrop-filter / contain / content-visibility.
+
+## Not in scope (deliberate)
+
+- No live ticking duration on in-flight steps (the chip says `running`).
+- No change to the header token basis, and no unification with the chip's.
+- No cross-step or per-run token totals.
+- No Go aggregator / store change.

@@ -1,0 +1,358 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { projectUrl } from "./util";
+
+// Assistant-run grouping (docs/ai/chat-activity-grouping.md) — the REAL-browser
+// proof of the shared Activity toggle. This lane is interaction-touching: the
+// unit tests (ChatViewAssistantRun.test.tsx) pin the DOM contract under jsdom,
+// but jsdom has no layout — it cannot show that ONE control really collapses
+// and expands the activity of BOTH rows of a run, or that the block reads as
+// one Assistant block on a phone. Those outcomes are observed here, in
+// Chromium driven by Playwright against the real SPA served by the fixtureserver
+// over real SSE (trusted click / tap input through the real event model).
+//
+// Fixture: pkg/fixtures/opencode.go session "rungrp" — ONE logical assistant
+// turn that OpenCode split into TWO assistant rows:
+//
+//   aru1  user      "Find where the parser fails on nested comments…"
+//   ara1  assistant  parentID aru1 — step-start, reasoning, task, step-finish
+//   ara2  assistant  parentID aru1 — step-start, reasoning, compress, step-finish
+//   aru2  user      "Thanks — what should I fix first?"
+//   ara3  assistant  parentID aru2 — step-start, text, step-finish (single row)
+//
+// Before the grouping ara1 and ara2 rendered as TWO Assistant heads with TWO
+// Activity groups and Step chips around them. Now: one head, one control.
+//
+// Stable hooks: CSS-module classes are hashed in the built SPA, so the spec
+// uses data attributes (`[data-mid]`, `[data-run-pos]`, `[data-activity-head]`,
+// `[data-activity]`, `[data-kind]`) and substring class matches
+// (`[class*="activity-rows"]`). `.msg`, `.msg-role`, `.chat-content`,
+// `.chat-scroll`, `.chat-nav-dot`, `.tool`, `.jump` are global legacy classes.
+//
+// Read-only w.r.t. the shared fixture backend: no prompts, no pins/labels; the
+// disclosure state is page-local component state (a reload resets it).
+
+// (RUN_ROWS itself is a selector LIST — never suffix it with a descendant
+// selector: `a, b .x` would parse as `a` OR `b .x`.)
+const RUN_ROWS = '.chat-content > .msg[data-mid="ara1"], .chat-content > .msg[data-mid="ara2"]';
+const RUN_ROLES =
+  '.chat-content > .msg[data-mid="ara1"] .msg-role, .chat-content > .msg[data-mid="ara2"] .msg-role';
+
+async function openRunSession(page: Page) {
+  await page.goto(projectUrl("/?session=rungrp"));
+  await expect(page.locator(".chat-scroll")).toBeVisible({ timeout: 10000 });
+  const a1 = page.locator('.chat-content > .msg[data-mid="ara1"]');
+  const a2 = page.locator('.chat-content > .msg[data-mid="ara2"]');
+  await expect(a1).toBeVisible();
+  await expect(a2).toBeVisible();
+  return { a1, a2, control: page.locator("[data-activity-head]") };
+}
+
+/** The rendered height of a group's disclosure rows (0 when collapsed — the
+ *  grid track is 0fr and the rows wrapper clips). (The `-wrap` outer element
+ *  shares the substring, hence the :not.) */
+const rowsHeight = (group: Locator) =>
+  group
+    .locator('[class*="activity-rows"]:not([class*="activity-rows-wrap"])')
+    .evaluate((el) => el.getBoundingClientRect().height);
+
+/** A session's persisted read anchor (localStorage "vh.scroll.v2", envelope
+ *  {v:1,data:{[sid]:msgId}}) — the same direct read read-position.spec.ts
+ *  uses. undefined until the debounced flushReadCursor persisted one. */
+function readAnchor(page: Page, sid: string): Promise<string | undefined> {
+  return page.evaluate((id) => {
+    try {
+      const raw = localStorage.getItem("vh.scroll.v2");
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.v === 1 && parsed.data && typeof parsed.data === "object") {
+        return (parsed.data as Record<string, string>)[id] ?? undefined;
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }, sid);
+}
+
+/** Distance (px) between the scroll port's bottom edge and the content end —
+ *  0 when the reader is at the latest. */
+const tailGap = (page: Page) =>
+  page.locator(".chat-scroll").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+
+/** Wait for the disclosure transition (grid-template-rows, .22s) to FINISH
+ *  before a receipt screenshot: a capture taken right after the toggle shows a
+ *  mid-animation frame (the rows wrapper is still growing). Settled = two
+ *  equal consecutive height samples at the expected state. */
+async function settleRows(group: Locator, open: boolean) {
+  let prev = -1;
+  for (let i = 0; i < 25; i++) {
+    const h = await rowsHeight(group);
+    if (h === prev && (open ? h > 20 : h === 0)) return;
+    prev = h;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error(`activity rows never settled (open=${open}, last height ${prev})`);
+}
+
+const stepChip = (row: Locator, kind: "step-start" | "step-finish") =>
+  row.locator(`[data-kind="${kind}"]`);
+
+/** A Step chip's label is fully READABLE: its content fits the label box (no
+ *  clipping by the generic marker ellipsis — a real-browser-only failure the
+ *  jsdom unit tests cannot see; found in the first run of this lane). */
+async function expectChipReadable(chip: Locator) {
+  await expect(chip).toBeVisible();
+  const overflow = await chip
+    .locator('[class*="part-marker-label"]')
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow, "step chip label is clipped").toBeLessThanOrEqual(1);
+}
+
+async function expectOneBlock(page: Page) {
+  const { a1, a2, control } = await openRunSession(page);
+  // Every row keeps its own identity and stays a direct .chat-content child.
+  await expect(page.locator(".chat-content > .msg[data-mid]")).toHaveCount(5);
+  await expect(a1).toHaveAttribute("data-run-pos", "head");
+  await expect(a2).toHaveAttribute("data-run-pos", "continuation");
+  // ONE Assistant head: the continuation row drops only the redundant chrome.
+  await expect(page.locator(RUN_ROLES)).toHaveCount(1);
+  await expect(page.locator(RUN_ROLES)).toHaveText("Assistant");
+  await expect(a1.locator(".msg-head")).toHaveCount(1);
+  await expect(a2.locator(".msg-head")).toHaveCount(0);
+  // ONE shared Activity control, hosted by the head row, expanded by default.
+  await expect(control).toHaveCount(1);
+  await expect(a1.locator("[data-activity-head]")).toHaveCount(1);
+  await expect(control).toHaveAttribute("aria-expanded", "true");
+  await expect(a2.locator("[data-activity-head]")).toHaveCount(0);
+  // Both rows keep their own group; neither renders a second control.
+  await expect(a1.locator("[data-activity]")).toHaveCount(1);
+  await expect(a2.locator("[data-activity]")).toHaveCount(1);
+  return { a1, a2, control };
+}
+
+test("one Assistant block with ONE shared control for the two same-parentID rows", async ({ page }, testInfo) => {
+  const { a1, a2, control } = await expectOneBlock(page);
+  // The control's badge counts activity rows across the WHOLE run
+  // (2 thinking + 2 tools); the Step chips are bookkeeping markers.
+  await expect(control).toHaveText("Activity4");
+  // Step chips: explicit token buckets + the ROW elapsed, never a sum/total —
+  // and fully readable (no ellipsis hiding the trailing buckets).
+  await expect(stepChip(a1, "step-start")).toHaveText("Step 1");
+  await expect(stepChip(a1, "step-finish")).toHaveText(
+    "Step 1 · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s",
+  );
+  await expectChipReadable(stepChip(a1, "step-finish"));
+  await expect(stepChip(a2, "step-start")).toHaveText("Step 2");
+  await expect(stepChip(a2, "step-finish")).toHaveText("Step 2 · in 900 · out 120 · cache read 1.0k · elapsed 1s");
+  await expectChipReadable(stepChip(a2, "step-finish"));
+  const runText = (await page.locator(RUN_ROWS).allTextContents()).join(" ");
+  for (const banned of ["951,260", "949,630", "3,040", "2,020"]) expect(runText).not.toContain(banned);
+  // The header token basis is untouched and NOT unified with the chip's.
+  await expect(a1.locator(".msg-cost")).toHaveText("$0.0121 · 1.6k tok");
+  // The single-row answer keeps the pre-grouping inline shape: chips around
+  // the prose, its own head, elapsed once.
+  const a3 = page.locator('.chat-content > .msg[data-mid="ara3"]');
+  await expect(a3).toHaveAttribute("data-run-pos", "head");
+  await expect(a3.locator(".msg-role")).toHaveText("Assistant");
+  await expect(a3.locator("[data-activity]")).toHaveCount(0);
+  await expect(stepChip(a3, "step-finish")).toHaveText("Step 1 · in 2.1k · out 64 · reasoning 12 · cache write 8.2k · elapsed 1s");
+  await expectChipReadable(stepChip(a3, "step-finish"));
+  // Both rows' activity is laid out under the single control.
+  const openH1 = await rowsHeight(a1.locator("[data-activity]"));
+  const openH2 = await rowsHeight(a2.locator("[data-activity]"));
+  expect(openH1).toBeGreaterThan(20);
+  expect(openH2).toBeGreaterThan(20);
+  await a1.scrollIntoViewIfNeeded();
+  await settleRows(a1.locator("[data-activity]"), true);
+  await settleRows(a2.locator("[data-activity]"), true);
+  await page.screenshot({ path: testInfo.outputPath("run-expanded.png"), fullPage: false });
+});
+
+test("the single control collapses and expands BOTH rows' activity (real click)", async ({ page }, testInfo) => {
+  const { a1, a2, control } = await expectOneBlock(page);
+  const g1 = a1.locator("[data-activity]");
+  const g2 = a2.locator("[data-activity]");
+  const openTotal = (await rowsHeight(g1)) + (await rowsHeight(g2));
+  expect(openTotal).toBeGreaterThan(60);
+  // Bring the whole run block (head + continuation) into the viewport so the
+  // screenshots below show the user-visible outcome in full (settled layout).
+  await a1.scrollIntoViewIfNeeded();
+  await expect(control).toBeInViewport();
+  await settleRows(g1, true);
+  await settleRows(g2, true);
+  await page.screenshot({ path: testInfo.outputPath("run-expanded.png"), fullPage: false });
+
+  // ---- Real click on the shared control.
+  await control.click();
+  await expect(control).toHaveAttribute("aria-expanded", "false");
+  // Outcome (layout, not a class): BOTH rows' activity lists collapse to 0
+  // height under the one control — including the continuation row's.
+  await expect.poll(() => rowsHeight(g1)).toBe(0);
+  await expect.poll(() => rowsHeight(g2)).toBe(0);
+  // The one control stays put and the block keeps ONE head + both rows.
+  await expect(control).toBeVisible();
+  await expect(page.locator("[data-activity-head]")).toHaveCount(1);
+  await expect(page.locator(RUN_ROLES)).toHaveCount(1);
+  await expect(a2).toHaveAttribute("data-run-pos", "continuation");
+  const collapsedBlock = (await a1.boundingBox())!.height + (await a2.boundingBox())!.height;
+  expect(collapsedBlock).toBeLessThan(openTotal / 2);
+  await settleRows(g1, false);
+  await settleRows(g2, false);
+  await page.screenshot({ path: testInfo.outputPath("run-collapsed.png"), fullPage: false });
+
+  // ---- Real click again: BOTH rows' activity expands under the same control.
+  await control.click();
+  await expect(control).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => rowsHeight(g1)).toBeGreaterThan(20);
+  await expect.poll(() => rowsHeight(g2)).toBeGreaterThan(20);
+  await settleRows(g1, true);
+  await settleRows(g2, true);
+  await page.screenshot({ path: testInfo.outputPath("run-reexpanded.png"), fullPage: false });
+});
+
+test.describe("overflowing viewport (1280×560)", () => {
+  test.use({ viewport: { width: 1280, height: 560 } });
+
+  test("read position: a real scroll-up persists an ORIGINAL message id; ↓ Latest lands back at the tail with the run toggled", async ({ page }) => {
+    const { a1, a2, control } = await expectOneBlock(page);
+    const g1 = a1.locator("[data-activity]");
+    const g2 = a2.locator("[data-activity]");
+    // The transcript overflows this scroll port: the reader starts at the
+    // latest, with no "↓ Latest" affordance.
+    await expect.poll(() => tailGap(page)).toBeLessThan(2);
+    await expect(page.locator(".jump")).toHaveCount(0);
+    // A real wheel scroll-up (reader intent) parks the reader on the run.
+    const port = (await page.locator(".chat-scroll").boundingBox())!;
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+    await page.mouse.wheel(0, -400);
+    await expect(page.locator(".jump")).toHaveCount(1);
+    // The debounced read cursor persists a REAL message id of this transcript
+    // — the run introduced no synthetic wrapper id, and its rows kept theirs.
+    await expect.poll(() => readAnchor(page, "rungrp"), { timeout: 6000 }).toMatch(/^(aru1|ara1|ara2|aru2|ara3)$/);
+    // The control is in view where the reader parked: a real click toggles
+    // the run (no auto-scroll needed — the click is a pure layout change).
+    await expect(control).toBeInViewport();
+    await control.click();
+    await expect(control).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => rowsHeight(g1)).toBe(0);
+    await expect.poll(() => rowsHeight(g2)).toBe(0);
+    // "↓ Latest" still lands at the tail with the collapsed run in place.
+    if (await page.locator(".jump").count()) {
+      await page.locator(".jump").click();
+    }
+    await expect(page.locator(".jump")).toHaveCount(0);
+    await expect.poll(() => tailGap(page)).toBeLessThan(2);
+    await expect(page.locator("[data-activity-head]")).toHaveCount(1);
+    await expect(control).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+test("navigation keeps per-turn semantics: one dot per USER turn, a jump lands on the turn's own row", async ({ page }) => {
+  await expectOneBlock(page);
+  // Desktop viewport + two user turns → the turn navigator renders. The
+  // two-row assistant run is ONE turn: exactly two dots, labelled by the user
+  // prompts (original message ids / user-turn semantics unchanged).
+  const dots = page.locator(".chat-nav-dot");
+  await expect(dots).toHaveCount(2);
+  await expect(dots.nth(0)).toHaveAttribute("aria-label", /nested comments/);
+  await expect(dots.nth(1)).toHaveAttribute("aria-label", /what should I fix first/);
+  // A dot jumps to the turn's USER row (original id) via a SMOOTH scroll —
+  // wait for the animation to land before reading geometry.
+  await dots.nth(0).click();
+  const rowOffset = (id: string) =>
+    page.evaluate((mid) => {
+      const top = document.querySelector(".chat-scroll")!.getBoundingClientRect().top;
+      const el = document.querySelector(`.chat-content > .msg[data-mid="${mid}"]`);
+      return el ? el.getBoundingClientRect().top - top : NaN;
+    }, id);
+  await expect.poll(() => rowOffset("aru1")).toBeGreaterThanOrEqual(-1);
+  // The whole run block — head + continuation — sits right below the user
+  // row, inside the scroll viewport.
+  const geo = await page.evaluate((ids: string[]) => {
+    const s = document.querySelector(".chat-scroll")!.getBoundingClientRect();
+    const rows = ids.map((id) => {
+      const el = document.querySelector(`.chat-content > .msg[data-mid="${id}"]`);
+      return { id, rect: el ? el.getBoundingClientRect().toJSON() : null };
+    });
+    return { scroller: { top: s.top, bottom: s.bottom }, rows };
+  }, ["aru1", "ara1", "ara2"]);
+  for (const { id, rect } of geo.rows) {
+    expect(rect, `${id} must be laid out`).not.toBeNull();
+    expect(rect!.top, `${id} top inside the scroll port`).toBeGreaterThanOrEqual(geo.scroller.top - 1);
+    expect(rect!.bottom, `${id} bottom inside the scroll port`).toBeLessThanOrEqual(geo.scroller.bottom + 1);
+  }
+  // The user row is directly followed by the run's head, then the continuation.
+  expect(geo.rows[1].rect!.top).toBeGreaterThanOrEqual(geo.rows[0].rect!.bottom - 1);
+  expect(geo.rows[2].rect!.top).toBeGreaterThanOrEqual(geo.rows[1].rect!.bottom - 1);
+  // The run's rows still carry their ORIGINAL ids after navigation: each row
+  // remains its own read-position / jump target (no synthetic wrapper).
+  await expect(page.locator(RUN_ROLES)).toHaveCount(1);
+});
+
+test.describe("short turn at the tail (1280×900 — everything fits)", () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  test("toggling the shared control in view never raises the ↓ Latest affordance", async ({ page }) => {
+    const { control, a1, a2 } = await expectOneBlock(page);
+    const g1 = a1.locator("[data-activity]");
+    const g2 = a2.locator("[data-activity]");
+    // The whole transcript fits: the control is in view while the reader is
+    // at latest, so the click is a pure app-driven layout change.
+    await expect(control).toBeInViewport();
+    await expect.poll(() => tailGap(page)).toBeLessThan(2);
+    for (const want of ["false", "true"]) {
+      await control.click();
+      await expect(control).toHaveAttribute("aria-expanded", want);
+    }
+    await expect.poll(() => rowsHeight(g1)).toBeGreaterThan(20);
+    await expect.poll(() => rowsHeight(g2)).toBeGreaterThan(20);
+    // Not misread as a scroll-away: no "↓ Latest" button, still at latest.
+    await expect(page.locator(".jump")).toHaveCount(0);
+    await expect.poll(() => tailGap(page)).toBeLessThan(2);
+  });
+});
+
+test.describe("mobile layout (390×844, touch)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+
+  test("the run reads as one block and the shared control is tappable", async ({ page }, testInfo) => {
+    const { a1, a2, control } = await expectOneBlock(page);
+    // The block fits the phone width: the control and both rows stay inside
+    // the viewport's content box (no horizontal overflow).
+    const viewportWidth = page.viewportSize()!.width;
+    for (const loc of [control, a1, a2]) {
+      const box = (await loc.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth + 1);
+    }
+    // Per-message actions stay reachable on touch (always visible — the
+    // hover-only hiding applies to fine pointers): each row has its own.
+    for (const row of [a1, a2]) {
+      const actions = row.locator(".msg-actions");
+      await expect(actions).toHaveCount(1);
+      await expect(actions).toBeVisible();
+      await expect(actions).toHaveCSS("opacity", "1");
+      await expect(row.locator("button.msg-copy")).toHaveCount(1);
+    }
+    // Real tap on the shared control: both rows' activity collapses.
+    const g1 = a1.locator("[data-activity]");
+    const g2 = a2.locator("[data-activity]");
+    await settleRows(g1, true);
+    await settleRows(g2, true);
+    await page.screenshot({ path: testInfo.outputPath("run-mobile-expanded.png"), fullPage: false });
+    await control.tap();
+    await expect(control).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => rowsHeight(g1)).toBe(0);
+    await expect.poll(() => rowsHeight(g2)).toBe(0);
+    await settleRows(g1, false);
+    await settleRows(g2, false);
+    await page.screenshot({ path: testInfo.outputPath("run-mobile-collapsed.png"), fullPage: false });
+    await control.tap();
+    await expect(control).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => rowsHeight(g1)).toBeGreaterThan(20);
+    await expect.poll(() => rowsHeight(g2)).toBeGreaterThan(20);
+    await settleRows(g1, true);
+    await settleRows(g2, true);
+    await page.screenshot({ path: testInfo.outputPath("run-mobile-reexpanded.png"), fullPage: false });
+  });
+});

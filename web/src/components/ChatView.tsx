@@ -38,6 +38,13 @@ import PartView, { ActivityGroup, bindEinkSettleListener, bindEinkEscapeListener
 import ChatTasksStatus from "./ChatTasksStatus";
 import { bindChatTail } from "../tailFollow";
 import { ChatPagingControls } from "./chat/ChatPagingControls";
+import {
+  activityCount,
+  computeRuns,
+  countStepStarts,
+  isMultiRow,
+  type RunView,
+} from "./chat/assistantRun";
 
 // scrollEl ResizeObserver "stuck on ↓ Latest" recovery admission window: the
 // largest PRE-resize (pinnedGeom) gap-from-bottom for which a pure clientHeight
@@ -337,12 +344,26 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
   // transcript mounted instead of flashing to empty. Released the instant the
   // new session delivers/errors; stays [] for a genuinely-empty settled session
   // or when there was no prior transcript (first-ever cold-open).
-  const messages = createMemo((prev: any[] | undefined) => {
+  //
+  // The memo returns the list TOGETHER WITH the session that owns it: the
+  // selected session, except during the hold, when it is the session whose
+  // transcript is being held. `messages` re-exposes just the list (array
+  // identity preserved across a hold, exactly as before); `listSessionId` is
+  // what the assistant-run disclosure state is namespaced by, so rows that
+  // are merely HELD on screen keep reading their own session's state.
+  interface MessageList {
+    sid: string;
+    list: any[];
+  }
+  const messageList = createMemo((prev: MessageList | undefined) => {
     const s = sm();
     const next = s ? s.order.map((id) => s.byId[id]) : [];
-    if (next.length > 0 || delivered() || messageFailed() || !prev?.length) return next;
+    const sid = props.sessionId;
+    if (next.length > 0 || delivered() || messageFailed() || !prev?.list?.length) return { sid, list: next };
     return prev;
   });
+  const messages = createMemo(() => messageList().list);
+  const listSessionId = createMemo(() => messageList().sid);
   // P1-WEB reveal-gate latch (O1 collapsed-frontier): once a session has
   // LEGITIMATELY revealed (positioned + delivered/failed), keep it revealed
   // while it stays positioned and populated even if delivered() transiently
@@ -516,8 +537,10 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
     const subj = v.subject ? ` ${v.subject}` : "";
     return `${v.verb}${subj}`;
   });
-  // Key (first part id) of the LAST activity group in the whole conversation —
-  // that one renders expanded by default, all earlier ones collapsed.
+  // Key (first part id) of the LAST activity group in the whole conversation.
+  // Advisory plumbing from the pre-grouping API (`isLast` on ActivityGroup):
+  // a group's disclosure is its RUN's state now (assistant-run grouping
+  // below), so nothing auto-opens or collapses based on this key.
   const lastActivityKey = createMemo(() => {
     const msgs = messages();
     for (let mi = msgs.length - 1; mi >= 0; mi--) {
@@ -528,6 +551,74 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
     }
     return null;
   });
+  // Assistant-run grouping (design O3 — docs/ai/chat-activity-grouping.md).
+  // ONE disclosure state per TURN, owned HERE (hazard H3) and keyed by the
+  // session plus the row's disclosure key — `p:<parentID>` for an assistant
+  // row that carries one (obligation d), `m:<message id>` otherwise, and
+  // NOTHING else (assistantRun.RunSlot.key). A turn you collapsed stays
+  // collapsed across an older-row prepend, a head removal, a revert, a split
+  // or merge, and a session switch, because its key cannot change: a row's
+  // parentID cannot. The non-contiguous blocks of one turn read the SAME
+  // state by design. Default expanded. Plain component state — no timers,
+  // dies with this ChatView instance.
+  const [runOpen, setRunOpen] = createSignal<Record<string, boolean>>({});
+  // Namespaced by the session that OWNS the rendered list, not by
+  // props.sessionId: during the cold-open hold the rows on screen belong to
+  // the previous session and keep reading that session's state.
+  const runStateKey = (key: string) => `${listSessionId()}|${key}`;
+  // Membership: computeRuns is the ONLY authority (hazard H1). It reads just
+  // each row's info (role / parentID / error / summary), so this memo re-runs
+  // on list changes and info edits — never on streaming part content. It is
+  // a pure function of the list: no memory, nothing minted or carried.
+  const runs = createMemo(() => computeRuns(messages()));
+  // Facts only a MULTI-row run needs from above its own rows: whether any row
+  // has an activity group (the head hoists the single control outside
+  // Deferred — obligation e), the run's total activity count, and the
+  // run-wide step numbering base. Single-row runs need none of this (their
+  // control renders in-flow inside MessageParts), so their rows are NOT
+  // rescanned: a streaming part-add in a long transcript only re-walks the
+  // rows of the (few) multi-row runs.
+  const runFacts = createMemo(() => {
+    const out = new Map<number, { hasActivity: boolean; count: number; bases: number[]; steps: number }>();
+    const slots = runs();
+    const msgs = messages();
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (slot.position === "standalone" || slot.size <= 1) continue;
+      // Facts are per CONTIGUOUS block, keyed by its head row: two blocks of
+      // one turn share the disclosure key, not their activity counts.
+      const head = i - slot.index;
+      let f = out.get(head);
+      if (!f) out.set(head, (f = { hasActivity: false, count: 0, bases: [], steps: 0 }));
+      f.bases[slot.index] = f.steps;
+      for (const it of groupParts(msgs[i])) {
+        if (it.kind === "activity") {
+          f.hasActivity = true;
+          f.count += activityCount(it.parts);
+        }
+      }
+      f.steps += countStepStarts(msgs[i]);
+    }
+    return out;
+  });
+  const runView = (i: number): RunView => {
+    const slot = runs()[i] ?? { key: "m:?", position: "standalone" as const, index: 0, size: 1 };
+    // runFacts is keyed by a multi-row block's head row (see above).
+    const f = isMultiRow(slot) ? runFacts().get(i - slot.index) : undefined;
+    return {
+      slot,
+      stepBase: f?.bases[slot.index] ?? 0,
+      hasActivity: !!f?.hasActivity,
+      count: f?.count ?? 0,
+      open: runOpen()[runStateKey(slot.key)] ?? true,
+    };
+  };
+  const toggleRun = (i: number) => {
+    const slot = runs()[i];
+    if (!slot) return;
+    const k = runStateKey(slot.key);
+    setRunOpen((prev) => ({ ...prev, [k]: !(prev[k] ?? true) }));
+  };
 
   function nearBottom() {
     return scrollEl
@@ -2546,6 +2637,8 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
                 onFork={() => msgActions.fork(m.id)}
                 onRetry={() => msgActions.retry(m)}
                 inspectText={() => msgActions.inspectText(m)}
+                run={() => runView(i())}
+                onToggleRun={() => toggleRun(i())}
               />
             )}
           </For>

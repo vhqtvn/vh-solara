@@ -3,47 +3,86 @@
 // Groups a single message's parts into render items and renders them. Two
 // pieces live here:
 //   - groupParts / RenderItem: a PURE helper that walks a message's partOrder
-//     and folds consecutive tool/reasoning parts into one "activity" group,
-//     leaving text/file parts inline. The `key` on each RenderItem is derived
-//     from the part-id composition ONLY — it never changes when a part's text
-//     grows — so a streaming turn keeps stable keys token-to-token and the row
-//     components can be reused instead of recreated.
+//     and folds consecutive tool/reasoning/step parts into one "activity"
+//     group, leaving text/file parts inline. The `key` on each RenderItem is
+//     derived from the part-id composition ONLY — it never changes when a
+//     part's text grows — so a streaming turn keeps stable keys token-to-token
+//     and the row components can be reused instead of recreated.
 //   - MessageParts: the SolidJS component that calls groupParts, memoizes the
 //     result, and REUSES the wrapper object for an unchanged key (the per-row
 //     cache below) so parts update reactively via in-place refs with no
 //     flashing/jumping. Also owns the F-SHAPE-B partless-completed safety net.
 //
+// ASSISTANT-RUN GROUPING (design O3 — docs/ai/chat-activity-grouping.md): a
+// message row belongs to an assistant RUN (contiguous same-parentID rows). The
+// run owns ONE disclosure state; this component receives it as `run` and
+//   - renders the run's control in-flow at the row's FIRST activity group
+//     (single-row runs — the pre-grouping layout), or
+//   - renders every group headless when the control is hoisted to the row
+//     chrome (head row of a multi-row run; MessageRow).
+// Step chip wording comes ONLY from assistantRun.stepChipLabel: run-wide step
+// numbering, explicit token buckets, and the ROW elapsed rendered once on the
+// row's last step marker.
+//
 // ChatView renders MessageParts INSIDE its outer <For> (one per message row);
 // this extraction does not change that — the `.msg[data-mid]` wrapper, gestures,
-// Deferred, and row ownership all stay in ChatView.
+// Deferred, and row ownership all stay in ChatView / MessageRow.
 import { createMemo, For, Show } from "solid-js";
 import PartView, { ActivityGroup } from "../Part";
 import Spinner from "../Spinner";
 import { messageError } from "./messageMeta";
+import {
+  activityCount,
+  countStepStarts,
+  indexSteps,
+  isMultiRow,
+  isStepPart,
+  lastStepPartId,
+  rowElapsedTail,
+  STANDALONE_RUN,
+  stepChipLabel,
+  type RunView,
+  type StepLabelContext,
+} from "./assistantRun";
 
-// Group a message's parts for rendering: consecutive tool/reasoning parts fold
-// into one compact "Activity" timeline; text/file parts (and a lone reasoning
-// with no tools) render inline as before. Preserves part order.
+export type RenderItem = { kind: "part"; part: any; key: string } | { kind: "activity"; parts: any[]; key: string };
+
+// Parts that fold into an Activity group. tool/reasoning are the activity
+// itself; step-start/step-finish are bookkeeping markers that bracket a step —
+// they are MEMBERS of the group they fall in (the Step chips live inside the
+// one shared disclosure) but never count as activity rows.
+const ACTIVITY_MEMBER = new Set(["tool", "reasoning", "step-start", "step-finish"]);
+
+// Group a message's parts for rendering: consecutive tool/reasoning/step parts
+// fold into one compact "Activity" timeline; text/file parts (and a lone
+// reasoning, or a lone Step chip, with no tools) render inline as before.
+// Preserves part order (D3: prose/files/markers keep chronological order).
 // RenderItem carries a `key` derived from the part-id composition. The key only
 // changes when a part is ADDED/REMOVED — not when a part's text grows — so a
 // streaming turn keeps the same keys token-to-token, letting MessageParts reuse
 // the row components (parts mutate in place; see upsertPart) instead of
 // recreating them every token.
-export type RenderItem = { kind: "part"; part: any; key: string } | { kind: "activity"; parts: any[]; key: string };
 export function groupParts(m: any): RenderItem[] {
   const items: RenderItem[] = [];
   let run: any[] = [];
   const flush = () => {
     if (!run.length) return;
     const hasTool = run.some((p) => p?.type === "tool");
-    if (run.length === 1 && !hasTool) items.push({ kind: "part", part: run[0], key: "p:" + run[0].id });
-    else items.push({ kind: "activity", parts: run, key: "a:" + run.map((p) => p.id).join(",") });
+    const reasoning = run.filter((p) => p?.type === "reasoning").length;
+    // Activity = at least one tool call, or a multi-part thinking stretch.
+    // Otherwise every member stays inline (a lone Thinking, lone Step chips):
+    // identical to the pre-grouping shape for tool/reasoning-only inputs.
+    if (!hasTool && reasoning <= 1) {
+      for (const p of run) items.push({ kind: "part", part: p, key: "p:" + p.id });
+    } else {
+      items.push({ kind: "activity", parts: run, key: "a:" + run.map((p) => p.id).join(",") });
+    }
     run = [];
   };
   for (const pid of m.partOrder || []) {
     const p = m.parts[pid];
     if (!p) continue;
-    if (p.type === "tool" || p.type === "reasoning") run.push(p);
+    if (ACTIVITY_MEMBER.has(p.type)) run.push(p);
     else {
       flush();
       items.push({ kind: "part", part: p, key: "p:" + p.id });
@@ -52,6 +91,12 @@ export function groupParts(m: any): RenderItem[] {
   flush();
   return items;
 }
+
+// The run-level context a row renders under is `RunView` (assistantRun.ts):
+// one disclosure state per assistant TURN, owned by ChatView and keyed by the
+// turn's parentID (non-contiguous blocks of one turn share it). A multi-row
+// run hoists its single control into the head row's chrome (MessageRow), so
+// every group in such a run is headless here.
 
 // Renders one message's parts. Memoizes the render-items and REUSES the wrapper
 // object for an unchanged key, so the row components persist across streaming
@@ -64,7 +109,17 @@ export function MessageParts(props: {
   // the failed variant of the partless placeholder so a failed hydration is
   // EXPLICIT (an error hint) rather than an infinite loading spinner.
   failed: () => boolean;
+  // Run-level context (assistantRun.RunView) — the run's disclosure state.
+  // Optional only for a bare `<MessageParts>` with no ChatView run context
+  // (defaults to the standalone single-row context); MessageRow always
+  // passes it.
+  run?: () => RunView;
+  onToggleRun?: () => void;
 }) {
+  const run = () => props.run?.() ?? STANDALONE_RUN;
+  // The control is hoisted into the row chrome for every row of a multi-row
+  // run → all of this row's groups render headless.
+  const hoisted = () => isMultiRow(run().slot);
   let cache = new Map<string, RenderItem>();
   const items = createMemo(() => {
     const fresh = groupParts(props.m);
@@ -96,6 +151,36 @@ export function MessageParts(props: {
     (props.m.info.role === "assistant" && !props.isLastMessage());
   const tailId = () =>
     !settled() && props.isLastMessage() ? props.m.partOrder[props.m.partOrder.length - 1] : null;
+  // Step chip wording for THIS row (assistantRun.stepChipLabel is the only
+  // source — hazard H4): run-wide numbering from the run's earlier rows, and
+  // the ROW elapsed (info.time.created → completed) rendered exactly once, on
+  // the row's LAST step marker. A row without any step marker carries no
+  // elapsed chip — the header keeps its own time/cost metrics.
+  const stepLabelFor = createMemo(() => {
+    const m = props.m;
+    const base = run().stepBase;
+    const idx = indexSteps(m, base);
+    const carrier = lastStepPartId(m);
+    const round = countStepStarts(m) > 1;
+    const tail = carrier === null ? null : rowElapsedTail(m.info, settled());
+    return (part: any): string => {
+      const ctx: StepLabelContext = { index: idx.get(part.id), round };
+      if (carrier !== null && part.id === carrier) ctx.elapsed = tail;
+      return stepChipLabel(part, ctx);
+    };
+  });
+  // The row's first activity group hosts the run's in-flow control (single-row
+  // runs); every later group is headless under the same control.
+  const firstActivityKey = createMemo(() => {
+    for (const it of items()) if (it.kind === "activity") return it.key;
+    return null;
+  });
+  // Single-row runs count their own activity rows; a hoisted control reads the
+  // run-level count ChatView computed.
+  const localCount = createMemo(() =>
+    items().reduce((n, it) => n + (it.kind === "activity" ? activityCount(it.parts) : 0), 0),
+  );
+  const headCount = () => (hoisted() ? run().count : localCount());
   // F-SHAPE-B UX safety net for S5: a COMPLETED assistant message with ZERO
   // resident renderable parts. This is the residual hydration window the S5
   // primary (daemon-side parts-serving) cannot fully close — the brief fetch
@@ -142,9 +227,19 @@ export function MessageParts(props: {
               settled={settled()}
               tailId={tailId()}
               isLast={it.parts[0]?.id === props.lastActivityKey()}
+              open={run().open}
+              onToggle={props.onToggleRun ?? (() => {})}
+              showHead={!hoisted() && it.key === firstActivityKey()}
+              count={headCount()}
+              stepLabel={stepLabelFor()}
             />
           ) : (
-            <PartView part={it.part} settled={settled()} tail={it.part.id === tailId()} />
+            <PartView
+              part={it.part}
+              settled={settled()}
+              tail={it.part.id === tailId()}
+              stepLabel={isStepPart(it.part) ? stepLabelFor()(it.part) : undefined}
+            />
           )
         }
       </For>

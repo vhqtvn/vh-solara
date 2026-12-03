@@ -217,6 +217,36 @@ export function streamPart(sessionId: string, messageId: string, part: any) {
   );
 }
 
+/** Prepend a message IN PLACE at the FRONT of the order — the Load-older
+ *  prepend shape. Keeps every existing message-object reference (the rows
+ *  already on screen must not remount) and, for the assistant-run grouping,
+ *  must not change any resident run's membership or disclosure key. */
+export function prependMessage(sessionId: string, msg: any) {
+  setState(
+    "messages",
+    sessionId,
+    produce((sm: any) => {
+      sm.order.unshift(msg.id);
+      sm.byId[msg.id] = msg;
+    }),
+  );
+}
+
+/** Remove a message IN PLACE — the message.removed / revert shape. The run
+ *  grouping must recompute membership (a run's head may become a continuation
+ *  or vanish) while keeping the run's disclosure key stable. */
+export function removeMessage(sessionId: string, id: string) {
+  setState(
+    "messages",
+    sessionId,
+    produce((sm: any) => {
+      const i = sm.order.indexOf(id);
+      if (i >= 0) sm.order.splice(i, 1);
+      delete sm.byId[id];
+    }),
+  );
+}
+
 // --- message/part builders -------------------------------------------------
 
 export function mkTextPart(id: string, text: string): any {
@@ -224,6 +254,26 @@ export function mkTextPart(id: string, text: string): any {
 }
 export function mkReasoningPart(id: string, text: string): any {
   return { id, type: "reasoning", text };
+}
+/** A completed tool part (the shape ToolPart reads: tool + state.status /
+ *  state.title / state.time). `state` overrides merge under `state`. */
+export function mkToolPart(id: string, tool: string, title: string, state: Record<string, any> = {}): any {
+  return {
+    id,
+    type: "tool",
+    callID: "c-" + id,
+    tool,
+    state: { status: "completed", title, input: {}, output: "ok", time: { start: 1000, end: 2000 }, ...state },
+  };
+}
+/** A step boundary marker. Upstream StepStartPart/StepFinishPart carry NO
+ *  `time` — pass `tokens` (step-finish) via `extra`, never a time key. */
+export function mkStepPart(
+  id: string,
+  type: "step-start" | "step-finish",
+  extra: Record<string, any> = {},
+): any {
+  return { id, type, ...extra };
 }
 /** A synchronous marker part (agent/step-finish/patch/...). Renders a stable
  *  `[data-kind=<type>]` element via PartMarker with NO resource fetch — the

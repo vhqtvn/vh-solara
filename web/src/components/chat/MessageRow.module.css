@@ -1,0 +1,23 @@
+/* MessageRow.tsx run-position modifiers (assistant-run grouping — see
+   docs/ai/chat-activity-grouping.md). Scoped here, never in legacy.css
+   (docs/ai/web-css-architecture.md).
+
+   The base `.msg` / `.msg-head` / `.msg-actions` rules stay in the legacy
+   shards (global, shared with every transcript row); only the run-specific
+   deltas live in this module.
+
+   Cheap layout only — no mask-image / backdrop-filter / contain: these rows sit
+   in the GPU-hot chat-scroll surface (AGENTS.md web-perf rules). */
+
+/* A multi-row run reads as ONE block: every row but the run's last drops its
+   bottom margin (the continuation rows carry no head chrome of their own).
+   `:global(.msg)` raises specificity above the legacy `.msg` margin rule. */
+:global(.msg).runHead { margin-bottom: 0; }
+:global(.msg).runMid { margin-bottom: 0; }
+
+/* Per-message actions on a CONTINUATION row (it has no .msg-head to host
+   them): rendered after the row's parts, right-aligned. The element keeps the
+   global `.msg-actions` class, so the existing hover / touch affordance applies
+   unchanged (opacity 0 until the row is hovered on fine pointers; always
+   visible on touch). */
+.contActions { justify-content: flex-end; margin-top: 2px; }

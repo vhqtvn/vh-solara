@@ -67,15 +67,57 @@ describe("INV-7 Part render contract — every kind renders, none dropped", () =
     assertRendered("compaction", mk("compaction", { auto: true, overflow: false }));
   });
 
-  it("renders a step-finish marker that surfaces token cost", () => {
+  // RE-PINNED (assistant-run grouping, 2026-12-03): this assertion used to
+  // pin the pre-grouping summed label — "Step · 3,000 tok" (1000 + 2000). That
+  // top-level sum double-counted `tokens.total` and mis-read the NESTED cache
+  // map whenever upstream sent them (D4). The chip now shows EXPLICIT buckets
+  // (input / output; cache read + write labelled separately) and never a sum;
+  // the wording comes only from assistantRun.stepChipLabel. A bare PartView has
+  // no row context, so this is the degraded form: buckets, no step number, no
+  // elapsed. The presentation contract is unchanged: the marker renders and
+  // surfaces token cost.
+  it("renders a step-finish marker that surfaces token cost as explicit buckets (never a sum)", () => {
     const { container } = render(() => (
       <PartView part={mk("step-finish", { tokens: { input: 1000, output: 2000 } })} settled={true} />
     ));
     const root = container as unknown as HTMLElement;
     const marker = root.querySelector('[data-kind="step-finish"]');
     expect(marker).not.toBeNull();
-    // 1000 + 2000 = 3000 → "Step · 3,000 tok"
-    expect((marker as HTMLElement).textContent || "").toContain("3,000");
+    const label = (marker as HTMLElement).textContent || "";
+    expect(label).toBe("Step · in 1.0k · out 2.0k");
+    // Never the old top-level sum, and never the "tok" sum vocabulary.
+    expect(label).not.toContain("3,000");
+    expect(label).not.toContain("3k");
+    expect(label).not.toContain("tok");
+  });
+
+  it("renders a step-finish marker with a row-supplied label verbatim (the row owns the wording)", () => {
+    // MessageParts passes the run-aware label (step number + row elapsed);
+    // PartView must render it verbatim rather than recomputing a label.
+    const { container } = render(() => (
+      <PartView
+        part={mk("step-finish", { tokens: { input: 1000, output: 2000 } })}
+        settled={true}
+        stepLabel="Step 2 · in 1.0k · out 2.0k · elapsed 5s"
+      />
+    ));
+    const marker = (container as unknown as HTMLElement).querySelector('[data-kind="step-finish"]');
+    expect((marker as HTMLElement).textContent || "").toBe("Step 2 · in 1.0k · out 2.0k · elapsed 5s");
+    expect((marker as HTMLElement).getAttribute("title")).toBe("Step 2 · in 1.0k · out 2.0k · elapsed 5s");
+  });
+
+  it("a step-finish with the upstream nested-cache + total shape never surfaces total or a sum", () => {
+    const { container } = render(() => (
+      <PartView
+        part={mk("step-finish", { tokens: { total: 949630, input: 1234, output: 340, reasoning: 56, cache: { read: 900000, write: 48000 } } })}
+        settled={true}
+      />
+    ));
+    const marker = (container as unknown as HTMLElement).querySelector('[data-kind="step-finish"]');
+    const label = (marker as HTMLElement).textContent || "";
+    expect(label).toBe("Step · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k");
+    expect(label).not.toContain("951,260");
+    expect(label).not.toContain("949,630");
   });
 
   it("renders a patch marker that surfaces the file count", () => {

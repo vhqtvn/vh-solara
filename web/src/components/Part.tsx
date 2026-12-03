@@ -14,6 +14,7 @@ import Icon from "./Icon";
 import { ToolPart } from "./ToolPart";
 import MermaidViewer from "./MermaidViewer";
 import { EinkSurfacePaging } from "./EinkSurfacePaging";
+import { isStepPart, stepChipLabel } from "./chat/assistantRun";
 import styles from "./Part.module.css";
 
 // Per-part expand state, keyed by part id and held OUTSIDE the components.
@@ -390,30 +391,35 @@ function ReasoningPart(props: { part: Part; settled: boolean; tail?: boolean }) 
 // contract: every opencode part kind must render SOMETHING non-empty; none is
 // ever silently dropped. A labeled chip is cheap inline DOM (no GPU-hot scroll
 // cost — no mask-image/backdrop-filter/contain per AGENTS.md GPU-perf bans).
-function PartMarker(props: { kind: string; icon: string; label: string }) {
+// `wrap` lets a long label WRAP inside the chip instead of truncating. Step
+// chips use it: their explicit token buckets + row elapsed must stay readable
+// to the end (the generic 40ch ellipsis hid the trailing elapsed / cache
+// buckets in a real browser).
+function PartMarker(props: { kind: string; icon: string; label: string; wrap?: boolean }) {
   return (
-    <div class={styles["part-marker"]} data-kind={props.kind} title={props.label}>
+    <div
+      class={styles["part-marker"]}
+      classList={{ [styles["part-marker-wrap"]]: !!props.wrap }}
+      data-kind={props.kind}
+      title={props.label}
+    >
       <span class={styles["part-marker-ico"]}><Icon name={props.icon} size={11} /></span>
       <span class={styles["part-marker-label"]}>{props.label}</span>
     </div>
   );
 }
 
-export default function PartView(props: { part: Part; settled?: boolean; tail?: boolean }) {
+// `stepLabel` (optional): the Step chip wording for step-start / step-finish,
+// produced by the row that owns the part (MessageParts → assistantRun.
+// stepChipLabel: run-wide step number, explicit token buckets, the ROW elapsed
+// on the row's last marker). A bare PartView (no row context) falls back to the
+// helper's degraded form — buckets only, no number, no elapsed.
+export default function PartView(props: { part: Part; settled?: boolean; tail?: boolean; stepLabel?: string }) {
   const p = () => props.part;
   // A part is settled (worth the full markdown render) when the part itself has
   // ended, or when the owning message is settled — user messages never stream,
   // and a completed assistant turn settles all its parts at once.
   const settled = () => props.settled || !!p().time?.end;
-  // step-finish carries a tokens map {input,output,reasoning,cache_*}; sum it so
-  // the step marker shows real cost instead of a bare "Step" label.
-  const stepFinishLabel = () => {
-    const t = p().tokens as Record<string, number> | undefined;
-    if (!t) return "Step";
-    let total = 0;
-    for (const v of Object.values(t)) total += Number(v) || 0;
-    return total > 0 ? `Step \u00b7 ${total.toLocaleString()} tok` : "Step";
-  };
   // patch carries a `files` array; surface the count so the marker is informative.
   const patchLabel = () => {
     const files = p().files as unknown[] | undefined;
@@ -436,17 +442,22 @@ export default function PartView(props: { part: Part; settled?: boolean; tail?: 
       </Match>
       {/* INV-7 render contract: every remaining part kind renders a defined,
           non-empty marker — none is silently dropped. step-start/step-finish
-          bracket the reasoning/text content already shown above; they render as
-          compact structural chips (step-finish surfaces token cost). patch/
-          agent/compaction surface a one-line summary. `snapshot` is a KEY inside
-          step-start/step-finish (not its own type) and `retry` was not observed
-          in the live DB — if either ever appears as a type, the catch-all below
-          renders it as a labeled marker rather than vanishing. */}
+          are the Step chips: wording comes ONLY from assistantRun.stepChipLabel
+          (explicit input/output/reasoning buckets, cache read + write labelled
+          separately, NEVER `tokens.total`, plus the row elapsed). The
+          pre-grouping label summed every numeric top-level field — including
+          `total`, so input/output/reasoning were double-counted — and
+          silently ignored the nested cache object. patch/agent/compaction
+          surface a one-line summary. `snapshot` is a KEY inside
+          step-start/step-finish (not its own type) and `retry` was not
+          observed in the live DB — if either ever appears as a type, the
+          catch-all below renders it as a labeled marker rather than
+          vanishing. */}
       <Match when={p().type === "step-start"}>
-        <PartMarker kind="step-start" icon="layers" label="Step" />
+        <PartMarker kind="step-start" icon="layers" wrap label={props.stepLabel ?? stepChipLabel(p())} />
       </Match>
       <Match when={p().type === "step-finish"}>
-        <PartMarker kind="step-finish" icon="check" label={stepFinishLabel()} />
+        <PartMarker kind="step-finish" icon="check" wrap label={props.stepLabel ?? stepChipLabel(p())} />
       </Match>
       <Match when={p().type === "patch"}>
         <PartMarker kind="patch" icon="code" label={patchLabel()} />
@@ -466,38 +477,71 @@ export default function PartView(props: { part: Part; settled?: boolean; tail?: 
   );
 }
 
-// ActivityGroup renders a run of consecutive tool/reasoning parts as one compact
-// "Activity" timeline (OpenChamber-style): a header that discloses the full list
-// with a smooth open/close animation, and per-row expand-to-full-detail (every
-// tool, not just some — our deliberate divergence from OpenChamber). Collapsed
-// shows only the header + count; the LAST group in the conversation auto-opens.
-export function ActivityGroup(props: { parts: Part[]; settled: boolean; tailId?: string | null; isLast?: boolean }) {
-  // Expanded by default (the activity timeline shouldn't hide itself); `override`
-  // records a manual toggle and then wins, so a group you collapsed stays
-  // collapsed as fresh activity streams in.
-  const [override, setOverride] = createSignal<boolean | null>(null);
-  const expanded = () => override() ?? true;
-  const total = () => props.parts.length;
-  // Keep the rows mounted once revealed so the collapse animation has content to
-  // shrink; a never-opened old group renders no rows at all (cheap history).
-  const [revealed, setRevealed] = createSignal(expanded());
+// The run's SINGLE Activity control (assistant-run grouping): one per
+// contiguous run. Rendered in-flow by a group (ActivityGroup showHead) or
+// hoisted into the head row's chrome (MessageRow). `data-activity-head` is the
+// stable hook (module class names are hashed in the built SPA).
+export function ActivityHead(props: { open: boolean; onToggle: () => void; count: number; hoisted?: boolean }) {
+  return (
+    <button
+      type="button"
+      class={styles["activity-head"]}
+      classList={{ [styles["activity-head-hoisted"]]: !!props.hoisted }}
+      data-activity-head=""
+      aria-expanded={props.open}
+      onClick={() => props.onToggle()}
+    >
+      <Icon name="cpu" size={14} />
+      <span class={styles["activity-title"]}>Activity</span>
+      <span class={styles["activity-count"]}>{props.count}</span>
+      <span class={styles["activity-chev"]} classList={{ rot: props.open }}><Icon name="chevronDown" size={12} /></span>
+    </button>
+  );
+}
+
+// ActivityGroup renders a run of consecutive tool/reasoning/step parts as one
+// compact "Activity" timeline (OpenChamber-style): a header that discloses the
+// full list with a smooth open/close animation, and per-row expand-to-full-detail
+// (every tool, not just some — our deliberate divergence from OpenChamber).
+// Step members render as Step chips inside the list.
+//
+// CONTROLLED disclosure (assistant-run grouping, hazard H3): the group owns NO
+// open state of its own. `open` / `onToggle` come from the turn-level state
+// ChatView owns (one per assistant turn, keyed by the turn's parentID), so
+// every group of a turn — across rows, and across blocks of the turn that a
+// boundary row split — discloses together:
+//   - `showHead`: this group renders the run's control in-flow (the row's
+//     first activity group of a single-row run — the pre-grouping layout);
+//   - otherwise the group is headless: the control is hoisted into the row
+//     chrome (MessageRow) or lives at an earlier group of the same run.
+// `revealed` stays local: rows mount once the run is first opened and stay
+// mounted so the collapse animation has content to shrink; a never-opened
+// group renders no rows at all (cheap history).
+export function ActivityGroup(props: {
+  parts: Part[];
+  settled: boolean;
+  tailId?: string | null;
+  // Kept from the pre-grouping API (ChatView's lastActivityKey memo). Advisory
+  // only — the disclosure state is the run's `open`, never a per-group default.
+  isLast?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  showHead: boolean;
+  // Activity rows (tools + reasoning) the run's control discloses in total.
+  count: number;
+  // Step chip wording per step member (assistantRun.stepChipLabel via the row).
+  stepLabel: (part: Part) => string;
+}) {
+  const [revealed, setRevealed] = createSignal(props.open);
   createEffect(() => {
-    if (expanded()) setRevealed(true);
+    if (props.open) setRevealed(true);
   });
   return (
-    <div class={styles.activity}>
-      <button
-        type="button"
-        class={styles["activity-head"]}
-        aria-expanded={expanded()}
-        onClick={() => setOverride(!expanded())}
-      >
-        <Icon name="cpu" size={14} />
-        <span class={styles["activity-title"]}>Activity</span>
-        <span class={styles["activity-count"]}>{total()}</span>
-        <span class={styles["activity-chev"]} classList={{ rot: expanded() }}><Icon name="chevronDown" size={12} /></span>
-      </button>
-      <div class={styles["activity-rows-wrap"]} classList={{ open: expanded() }}>
+    <div class={styles.activity} classList={{ [styles.headless]: !props.showHead }} data-activity="">
+      <Show when={props.showHead}>
+        <ActivityHead open={props.open} onToggle={props.onToggle} count={props.count} />
+      </Show>
+      <div class={styles["activity-rows-wrap"]} classList={{ open: props.open }}>
         <div class={styles["activity-rows"]}>
           <Show when={revealed()}>
             <For each={props.parts}>
@@ -508,6 +552,9 @@ export function ActivityGroup(props: { parts: Part[]; settled: boolean; tailId?:
                   </Match>
                   <Match when={p.type === "tool"}>
                     <ToolPart part={p} tail={p.id === props.tailId} />
+                  </Match>
+                  <Match when={isStepPart(p)}>
+                    <PartView part={p} settled={props.settled} stepLabel={props.stepLabel(p)} />
                   </Match>
                 </Switch>
               )}

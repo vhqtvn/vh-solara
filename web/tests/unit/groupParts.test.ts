@@ -121,4 +121,85 @@ describe("groupParts — pure grouping + key-stability contract", () => {
       expect(after[0].key).toBe("a:t1,r1,t2");
     });
   });
+
+  // Assistant-run grouping (docs/ai/chat-activity-grouping.md): step-start /
+  // step-finish are activity MEMBERS — they fold into the group they fall in so
+  // the Step chips live inside the run's one shared disclosure. The activity
+  // rule is "at least one tool, OR a multi-part thinking stretch"; otherwise
+  // every member stays inline (identical to the pre-grouping shape for
+  // tool/reasoning-only inputs — the pins above are unchanged).
+  describe("step markers as activity members", () => {
+    it("folds [step-start, reasoning, tool, step-finish] into ONE activity (the split-turn row shape)", () => {
+      const items = groupParts(
+        msg(part("s1", "step-start"), part("r1", "reasoning"), part("t1", "tool"), part("f1", "step-finish")),
+      );
+      expect(items.map((i) => i.kind)).toEqual(["activity"]);
+      expect(items[0].key).toBe("a:s1,r1,t1,f1");
+      expect((items[0] as any).parts.map((p: any) => p.id)).toEqual(["s1", "r1", "t1", "f1"]);
+    });
+
+    it("[step-start, reasoning, tool, step-finish] across TWO rows keeps each row's key independent", () => {
+      // Row keys are per message (MessageParts caches per row); the shared
+      // disclosure is the RUN's state, not a merged group.
+      const row1 = groupParts(msg(part("s1", "step-start"), part("r1", "reasoning"), part("t1", "tool"), part("f1", "step-finish")));
+      const row2 = groupParts(msg(part("s2", "step-start"), part("r2", "reasoning"), part("t2", "tool"), part("f2", "step-finish")));
+      expect(row1[0].key).toBe("a:s1,r1,t1,f1");
+      expect(row2[0].key).toBe("a:s2,r2,t2,f2");
+    });
+
+    it("keeps a think-then-answer row ([step-start, reasoning, step-finish]) fully INLINE — no tool, no activity", () => {
+      const items = groupParts(msg(part("s1", "step-start"), part("r1", "reasoning"), part("f1", "step-finish")));
+      expect(items.map((i) => i.key)).toEqual(["p:s1", "p:r1", "p:f1"]);
+      expect(items.map((i) => i.kind)).toEqual(["part", "part", "part"]);
+    });
+
+    it("keeps a plain answer row ([step-start, text, step-finish]) inline, chips around the prose", () => {
+      const items = groupParts(msg(part("s1", "step-start"), part("x1", "text"), part("f1", "step-finish")));
+      expect(items.map((i) => i.key)).toEqual(["p:s1", "p:x1", "p:f1"]);
+    });
+
+    it("a lone step marker is inline; a step pair around a lone tool is one activity", () => {
+      expect(groupParts(msg(part("s1", "step-start")))[0]).toEqual({ kind: "part", part: part("s1", "step-start"), key: "p:s1" });
+      const items = groupParts(msg(part("s1", "step-start"), part("t1", "tool"), part("f1", "step-finish")));
+      expect(items.map((i) => i.key)).toEqual(["a:s1,t1,f1"]);
+    });
+
+    it("splits step members at prose (chronological order preserved — D3)", () => {
+      // [step-start, reasoning, tool] → activity; text → inline; step-finish
+      // (alone, no tool) → inline after the prose.
+      const items = groupParts(
+        msg(part("s1", "step-start"), part("r1", "reasoning"), part("t1", "tool"), part("x1", "text"), part("f1", "step-finish")),
+      );
+      expect(items.map((i) => i.key)).toEqual(["a:s1,r1,t1", "p:x1", "p:f1"]);
+    });
+
+    it("[step-start, text, tool, step-finish]: inline start chip → prose → ONE activity holding the tool and the finish chip", () => {
+      // The row-shape table in docs/ai/chat-activity-grouping.md (commit-review
+      // 1, tier1_b.F5): the lone start chip before the prose is inline; the tool
+      // and the finish chip after it form the row's single activity group.
+      const items = groupParts(
+        msg(part("s1", "step-start"), part("x1", "text"), part("t1", "tool"), part("f1", "step-finish")),
+      );
+      expect(items.map((i) => i.key)).toEqual(["p:s1", "p:x1", "a:t1,f1"]);
+      expect(items[2].kind).toBe("activity");
+    });
+
+    it("a multi-part thinking stretch with no tool is an activity (two reasoning parts)", () => {
+      const items = groupParts(msg(part("s1", "step-start"), part("r1", "reasoning"), part("r2", "reasoning"), part("f1", "step-finish")));
+      expect(items.map((i) => i.key)).toEqual(["a:s1,r1,r2,f1"]);
+    });
+
+    it("streaming key stability holds for step members too (content growth never reshapes keys)", () => {
+      const build = (text: string) => ({
+        partOrder: ["s1", "r1", "t1", "f1"],
+        parts: {
+          s1: { id: "s1", type: "step-start" },
+          r1: { id: "r1", type: "reasoning", text },
+          t1: { id: "t1", type: "tool", state: { title: text } },
+          f1: { id: "f1", type: "step-finish", tokens: { input: 1 } },
+        },
+      });
+      expect(groupParts(build("a")).map((i) => i.key)).toEqual(groupParts(build("much longer streamed content")).map((i) => i.key));
+    });
+  });
 });

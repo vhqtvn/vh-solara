@@ -640,6 +640,110 @@ func New() *FakeOpenCode {
 			},
 		},
 	}
+	// Assistant-run session: ONE logical assistant turn that OpenCode split into
+	// TWO assistant message rows — after a long `task` tool round-trip the model
+	// continued in a NEW row, and both rows carry the SAME message-level
+	// `parentID` (the user row aru1; upstream stamps parentID = lastUser.id on
+	// every loop iteration). Loaded ONLY by web/tests/e2e/assistant-run.spec.ts
+	// (the mounted unit tests build their rows in memory and never read this
+	// seed); a separate root session so it does not perturb the demo session
+	// tree shape other specs assert against (same isolation pattern as
+	// mdhard/mermaid/editpvw above). PURELY ADDITIVE, and the FIRST fixture
+	// whose assistant Info carries a message-level parentID: the SPA's run
+	// grouping (web/src/components/chat/assistantRun.ts) is the only membership
+	// authority — this seed only reproduces the upstream row shape,
+	// schema-accurately:
+	//   - step-start carries NO time (StepStartPart has none upstream);
+	//   - step-finish tokens use the NESTED cache shape and carry `total` on
+	//     purpose — the Step chip must surface explicit buckets only, never a
+	//     top-level sum (the pre-grouping label summed every numeric top-level
+	//     field, `total` included, skipped the nested cache map, and read
+	//     951,260 for arf1);
+	//   - row elapsed is info.time.created -> info.time.completed: ara1 spans
+	//     4900ms (5s), ara2 spans 1000ms (1s).
+	f.sessions = append(f.sessions, map[string]any{
+		"id": "rungrp", "projectID": "proj", "title": "Assistant run", "directory": demoDir,
+		"model": map[string]any{"providerID": "fake", "id": "dummy", "variant": "default"},
+		"time":  map[string]any{"created": now - 7000, "updated": now - 7000},
+	})
+	f.messages["rungrp"] = []messageWithParts{
+		{
+			Info:  map[string]any{"id": "aru1", "sessionID": "rungrp", "role": "user", "time": map[string]any{"created": now - 6900, "completed": now - 6900}},
+			Parts: []map[string]any{textPart("aru1", "rungrp", "arup1", "Find where the parser fails on nested comments, then summarize.", now-6900)},
+		},
+		{
+			// Row 1 of the run: step-start (no time), reasoning, a long `task`
+			// tool round-trip, step-finish with nested-cache tokens.
+			Info: map[string]any{"id": "ara1", "sessionID": "rungrp", "role": "assistant", "agent": "build", "parentID": "aru1",
+				"finish": "tool-calls",
+				"model":  map[string]any{"providerID": "fake", "modelID": "dummy-think", "variant": "high"},
+				"cost":   0.0121,
+				"tokens": map[string]any{"total": 949630, "input": 1234, "output": 340, "reasoning": 56,
+					"cache": map[string]any{"read": 900000, "write": 48000}},
+				"time": map[string]any{"created": now - 6800, "completed": now - 1900}},
+			Parts: []map[string]any{
+				{"id": "ars1", "sessionID": "rungrp", "messageID": "ara1", "type": "step-start", "snapshot": map[string]any{}},
+				{"id": "arr1", "sessionID": "rungrp", "messageID": "ara1", "type": "reasoning",
+					"text": "The failure is probably in the comment lexer; I will have a subagent search the parser tests while I read the tokenizer.",
+					"time": map[string]any{"start": now - 6790, "end": now - 6700}},
+				{"id": "art1", "sessionID": "rungrp", "messageID": "ara1", "type": "tool", "callID": "arc0", "tool": "task",
+					"state": map[string]any{"status": "completed", "title": "search the codebase",
+						"input":  map[string]any{"description": "search the codebase", "subagent_type": "general"},
+						"output": "found 3 matches",
+						"time":   map[string]any{"start": now - 6690, "end": now - 2100}}},
+				{"id": "arf1", "sessionID": "rungrp", "messageID": "ara1", "type": "step-finish", "reason": "tool-calls", "snapshot": map[string]any{},
+					"tokens": map[string]any{"total": 949630, "input": 1234, "output": 340, "reasoning": 56,
+						"cache": map[string]any{"read": 900000, "write": 48000}}},
+			},
+		},
+		{
+			// Row 2 of the run (the continuation): after the task tool returned
+			// the model kept going in a NEW assistant row — same parentID.
+			Info: map[string]any{"id": "ara2", "sessionID": "rungrp", "role": "assistant", "agent": "build", "parentID": "aru1",
+				"finish": "stop",
+				"model":  map[string]any{"providerID": "fake", "modelID": "dummy-think", "variant": "high"},
+				"cost":   0.0024,
+				"tokens": map[string]any{"total": 2020, "input": 900, "output": 120, "reasoning": 0,
+					"cache": map[string]any{"read": 1000, "write": 0}},
+				"time": map[string]any{"created": now - 1850, "completed": now - 850}},
+			Parts: []map[string]any{
+				{"id": "ars2", "sessionID": "rungrp", "messageID": "ara2", "type": "step-start", "snapshot": map[string]any{}},
+				{"id": "arr2", "sessionID": "rungrp", "messageID": "ara2", "type": "reasoning",
+					"text": "The subagent found the failing case; the context is heavy, so I will compress before the final summary.",
+					"time": map[string]any{"start": now - 1840, "end": now - 1780}},
+				{"id": "arc1", "sessionID": "rungrp", "messageID": "ara2", "type": "tool", "callID": "arc1c", "tool": "compress",
+					"state": map[string]any{"status": "completed", "title": "compress",
+						"input":  map[string]any{"unified": "2 percent", "path": []string{}},
+						"output": "ok",
+						"time":   map[string]any{"start": now - 1770, "end": now - 1200}}},
+				{"id": "arf2", "sessionID": "rungrp", "messageID": "ara2", "type": "step-finish", "reason": "stop", "snapshot": map[string]any{},
+					"tokens": map[string]any{"total": 2020, "input": 900, "output": 120, "reasoning": 0,
+						"cache": map[string]any{"read": 1000, "write": 0}}},
+			},
+		},
+		// A SECOND user turn followed by a plain single-row answer — the common
+		// [step-start, text, step-finish] shape (Step chips inline around the
+		// prose, no Activity group). Gives the session two user turns so the
+		// desktop turn navigator renders (it needs >1), which the e2e uses to
+		// prove the run did not add a turn. The answer row carries parentID aru2
+		// (a single-row run) and spans 500ms.
+		{
+			Info:  map[string]any{"id": "aru2", "sessionID": "rungrp", "role": "user", "time": map[string]any{"created": now - 800, "completed": now - 800}},
+			Parts: []map[string]any{textPart("aru2", "rungrp", "arup2", "Thanks — what should I fix first?", now-800)},
+		},
+		{
+			Info: map[string]any{"id": "ara3", "sessionID": "rungrp", "role": "assistant", "agent": "build", "parentID": "aru2",
+				"finish": "stop",
+				"model":  map[string]any{"providerID": "fake", "modelID": "dummy-think", "variant": "high"},
+				"time":   map[string]any{"created": now - 700, "completed": now - 200}},
+			Parts: []map[string]any{
+				{"id": "ars3", "sessionID": "rungrp", "messageID": "ara3", "type": "step-start", "snapshot": map[string]any{}},
+				textPart("ara3", "rungrp", "arx3", "Fix the comment lexer first: it never closes a nested block.", now-700),
+				{"id": "arf3", "sessionID": "rungrp", "messageID": "ara3", "type": "step-finish", "reason": "stop", "snapshot": map[string]any{},
+					"tokens": map[string]any{"input": 2100, "output": 64, "reasoning": 12, "cache": map[string]any{"read": 0, "write": 8192}}},
+			},
+		},
+	}
 	// Opt-in heavy session for benchmarking: VH_BENCH_MESSAGES=N seeds a "bench"
 	// session with N complex messages (markdown + code + tool calls + diffs).
 	if n, _ := strconv.Atoi(os.Getenv("VH_BENCH_MESSAGES")); n > 0 {

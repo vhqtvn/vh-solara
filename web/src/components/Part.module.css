@@ -269,6 +269,16 @@
 @media (prefers-reduced-motion: reduce) {
   .activity-rows-wrap, .activity-chev { transition: none; }
 }
+/* Assistant-run grouping (docs/ai/chat-activity-grouping.md): a HEADLESS group
+   is one whose run-level control lives elsewhere — hoisted into the head row's
+   chrome, or at an earlier group of the same run. No vertical margins, so the
+   consecutive rows of one run read as ONE continuous list under that single
+   control (the row's own bottom margin closes the block). Cheap layout only —
+   no mask-image/backdrop-filter/contain (GPU-hot chat-scroll surface). */
+.activity.headless { margin: 0; }
+/* The HOISTED control (MessageRow renders it between the head chrome and the
+   deferred body) keeps the in-flow group's top rhythm. */
+.activity-head-hoisted { margin-top: 8px; }
 
 /* Generic expand/collapse animation for a tool's detail and a reasoning body
    (same grid-track technique as the activity list — animates without a measured
@@ -323,6 +333,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 40ch;
+}
+/* Wrapping variant for the Step chips (assistant-run grouping): their label
+   lists explicit token buckets + the row elapsed and is long by design — the
+   generic 40ch ellipsis above hid its trailing buckets. The label wraps
+   inside the chip (bounded by the chip's own width) instead of truncating.
+   Plain text flow only — no mask-image/backdrop-filter/contain (GPU-hot
+   chat-scroll surface; AGENTS.md GPU-perf bans). */
+.part-marker-wrap { max-width: 100%; }
+.part-marker-wrap .part-marker-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* --- e-ink profile: held-back streaming presentation --- */
