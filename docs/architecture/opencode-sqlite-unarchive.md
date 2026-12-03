@@ -257,7 +257,7 @@ OpenCode process, it converges the DB (idempotent, non-fatal on any error):
   ASC/DESC is irrelevant, expression columns never count.
 - **Guards:** the same topology rule as unarchive (skipped when attached
   externally via `--opencode-url` unless `VH_OPENCODE_DB_PATH` is set); refuses with
-  a `SchemaError` if any of the three columns disappeared; `VH_DISABLE_SESSION_INDEX=1`
+  a `SchemaError` if either of the two columns disappeared; `VH_DISABLE_SESSION_INDEX=1`
   turns it off entirely. Uses the same short-lived single-connection WAL handle
   (`openDB`, `busy_timeout(5000)`).
 - **Why re-run on every attach:** OpenCode is detached and can be upgraded or
