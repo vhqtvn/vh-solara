@@ -90,3 +90,56 @@ That is WRONG and has been corrected. Upstream v2 KEEPS per-part `time`:
 
 The daemon (`pkg/state/store.go`) forwards all of this raw and untouched; the
 frontend reads past its typed envelope exactly the way the prior code did.
+
+---
+
+## Re-validation note (2026-12-03, against `opencode v1.18.14`)
+
+> **Provenance:** Read-only source re-validation performed 2026-12-03 against
+> upstream `opencode` tag **`v1.18.14`** (commit
+> `65cf14df16c191f3e9684f0d9a8bae69103ced6d`, matching `opencodeValidatedTag` in
+> `pkg/opencode/db.go:50`). No upstream or repo code was executed. Original
+> 2026-07-15 packet text above is preserved verbatim.
+
+### Tag omission in original packet
+
+The original 2026-07-15 citations above carry **no upstream tag or commit**. All
+six cited paths were checked against tag `v1.18.14` (`65cf14df`) below:
+
+| Original packet citation | Status at `v1.18.14` (`65cf14df`) | Verified `v1.18.14` locator & behavior |
+| --- | --- | --- |
+| `packages/opencode/src/session/processor.ts` (line 42) | Present | `text-start` (`:486-497`) stamps `time: { start: Date.now() }` (`:493`); `text-end` (`:512-532`) stamps `end = Date.now()` (`:526-527`); `Session.getUsage` called at `:438`. |
+| `packages/opencode/src/session/llm.ts` (line 48) | Present | Drives live stream via `Stream.fromAsyncIterable(result.result.fullStream, ...)` at `:373`. |
+| `packages/opencode/src/session/llm/ai-sdk.ts` (line 52) | Present | `usage(value)` (`:44-65`) normalizes AI-SDK `event.usage` / `event.totalUsage` into `@opencode-ai/llm` `Usage` on `LLMEvent.stepFinish` (`:105`) and `LLMEvent.finish` (`:116`), which `processor.ts:438` feeds into `Session.getUsage()` (`packages/opencode/src/session/session.ts:338-407`) to produce wire `tokens`. |
+| `packages/core/src/session/legacy.ts` (line 64) | **Absent (renamed)** | Renamed in upstream commit `83452558f7` ("refactor(core): move v1 schemas into core (#30473)", 2026-06-02) to **`packages/core/src/v1/session.ts`** (`export * as SessionV1`, `:1`), which re-exports `ReasoningPart` (`:26`) and `TextPart` (`:36`) from `@opencode-ai/schema/session-v1` → **`packages/schema/src/v1/session.ts`** (`TextPart` `:102-116` with optional `time: { start, end? }`; `ReasoningPart` `:118-128` with required `time: { start, end? }`). Per-part `time` preservation holds. |
+| `packages/opencode/src/session/session.ts` (line 71) | Present | `export const getUsage` (`:338-407`); computes `output: safe(outputTokens - reasoningTokens)` at `:373`. |
+| `packages/llm/src/schema/events.ts` (line 76) | Present | `export class Usage` (`:51-71`, `visibleOutputTokens` at `:67-69`); docblock (`:37-41`) documents Anthropic's non-breakout of `reasoningTokens` from `output_tokens`. |
+
+### Findings
+
+- **Single stale path at `v1.18.14` (`packages/core/src/session/legacy.ts`):**
+  source=`opencode` tag `v1.18.14` (`65cf14df`) + upstream commit `83452558f7`,
+  confidence=high, type=fact. Replaced by `packages/core/src/v1/session.ts`
+  (re-exporting `packages/schema/src/v1/session.ts:102-128`); wire-shape
+  substance is unchanged.
+- **`packages/opencode/src/session/llm/ai-sdk.ts` is present at `v1.18.14`:**
+  source=`opencode` tag `v1.18.14` (`65cf14df`), confidence=high, type=fact.
+  Note that line 52 of the original packet compresses a two-hop mapping
+  (`ai-sdk.ts:44-65` normalizes AI-SDK usage to `@opencode-ai/llm` `Usage`;
+  `session.ts:338-407` `getUsage()` produces wire `tokens`).
+- **Substance of the decode-rate algorithm remains intact at `v1.18.14`:**
+  source=`opencode` tag `v1.18.14` (`65cf14df`), confidence=high, type=fact.
+
+### Contradictions
+
+- **2026-12-03 intake premise vs `v1.18.14` source:** A 2026-12-03 study
+  reported both `packages/opencode/src/session/llm/ai-sdk.ts` and
+  `packages/core/src/session/legacy.ts` as absent at `v1.18.14` (and cited
+  packet lines `:83-92`, which are actually the `## Wire shapes` section).
+  Direct inspection of tag `v1.18.14` (`65cf14df`) resolves this: only
+  `packages/core/src/session/legacy.ts` (packet line 64) is absent at
+  `v1.18.14`; `packages/opencode/src/session/llm/ai-sdk.ts` (packet line 52)
+  exists at `v1.18.14`.
+
+*Evidence base only — not active repo policy. Re-validate against any newer
+tag if `P2-AGG-013` bumps `opencodeValidatedTag` past `v1.18.14`.*
