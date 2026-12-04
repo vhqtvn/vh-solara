@@ -122,6 +122,21 @@
   --chat-timestamp: var(--fg-dim);
 }
 
+/* Light themes' DEFAULT code tokens (--code-bg and --code-surface). Both base
+   values above are dark surfaces; a light theme that declares neither of its
+   own (rose-pine-dawn, solarized-light, catppuccin-latte, custom light themes)
+   would otherwise inherit them and render dark slabs on the light page: dark
+   code blocks under the light syntax sheet's dark token colors, and dark
+   tool/diff/log surfaces (every var(--code-surface) consumer) under the light
+   themes' dark text. Declared BEFORE the per-theme blocks, at equal
+   specificity, so each acts as a default — a theme's explicit declaration
+   still wins. Both follow the relation the declaring light themes use:
+   --code-bg = --bg-2 (the shaded tint) and --code-surface = --bg (the page
+   surface — 11 of the 12 light themes that declare it; `light` alone pins it
+   to --bg-2). Dark themes never carry the marker class, so they keep the base
+   defaults or their own values. */
+:root.theme-light-scoped { --code-bg: var(--bg-2); --code-surface: var(--bg); }
+
 /* Light theme: variable overrides for the app chrome. Code syntax colors come
    from the .theme-light-scoped rules in /vh/highlight.css. */
 :root.theme-light {
@@ -165,6 +180,14 @@
   --fg: #d8d2e8; --fg-dim: #8d87a0; --accent: #a277ff; --accent-2: #ff7edb;
   --code-bg: #0a0a0a; --code-surface: #000000;
 }
+/* OLED Ayu — the true-black chrome carrying the `ayu` (Mirage) accents: a
+   bespoke variant of that block below, with its fg/border/dim on #000000 and
+   the surface = the Mirage base at 40% over black. */
+:root.theme-oled-ayu {
+  --bg: #000000; --bg-2: #0c0e13; --border: #383e4c;
+  --fg: #cccac2; --fg-dim: #8a9199; --accent: #ffcc66; --accent-2: #73d0ff;
+  --code-bg: #0c0e13; --code-surface: #000000;
+}
 /* OpenChamber "Fields of the Shire" palettes, ported.  These lean on the
    markdown/chat token defaults but recolor headings/quotes to the warm Shire
    hues for a distinctly different reading experience. */
@@ -192,6 +215,13 @@
   --fg: #c0caf5; --fg-dim: #7a82a8; --accent: #7aa2f7; --accent-2: #bb9af7;
   --code-bg: #1f2335; --code-surface: #16161e;
   --md-h2: #7dcfff; --md-code: #9ece6a;
+}
+/* Tokyo Night Storm — the lighter "storm" variant of the palette above (same
+   role mapping: border = fg_gutter, code surface = bg_dark). */
+:root.theme-tokyonight-storm {
+  --bg: #24283b; --bg-2: #292e42; --border: #3b4261;
+  --fg: #c0caf5; --fg-dim: #a9b1d6; --accent: #7aa2f7; --accent-2: #bb9af7;
+  --code-bg: #292e42; --code-surface: #1f2335;
 }
 :root.theme-dracula {
   --bg: #282a36; --bg-2: #2d2f3d; --border: #3b3d4d;
@@ -221,6 +251,12 @@
   --bg: #191724; --bg-2: #1f1d2e; --border: #403d52;
   --fg: #e0def4; --fg-dim: #908caa; --accent: #9ccfd8; --accent-2: #c4a7e7;
 }
+/* Rosé Pine Moon — the "moon" variant (same role mapping as above). */
+:root.theme-rose-pine-moon {
+  --bg: #232136; --bg-2: #2a273f; --border: #44415a;
+  --fg: #e0def4; --fg-dim: #908caa; --accent: #9ccfd8; --accent-2: #c4a7e7;
+  --code-bg: #2a273f; --code-surface: #232136;
+}
 :root.theme-one-dark {
   --bg: #282c34; --bg-2: #2c313a; --border: #3e4451;
   --fg: #abb2bf; --fg-dim: #828997; --accent: #61afef; --accent-2: #c678dd;
@@ -232,6 +268,13 @@
 :root.theme-ayu {
   --bg: #1f2430; --bg-2: #232834; --border: #383e4c;
   --fg: #cccac2; --fg-dim: #8a9199; --accent: #ffcc66; --accent-2: #73d0ff;
+}
+/* Ayu Dark — the darker sibling of the Mirage block above (upstream Ayu dark:
+   fg is the editor foreground at its 0.74 alpha over the lifted surface). */
+:root.theme-ayu-dark {
+  --bg: #0d1017; --bg-2: #10141c; --border: #262a33;
+  --fg: #bfbdb6; --fg-dim: #5a6673; --accent: #e6b450; --accent-2: #59c2ff;
+  --code-bg: #10141c; --code-surface: #0d1017;
 }
 :root.theme-solarized-dark {
   --bg: #002b36; --bg-2: #073642; --border: #0a4b59;
@@ -301,6 +344,20 @@
   --code-bg: #282828; --code-surface: #1d2021;
   --md-h1: #d8a657; --md-h2: #a9b665; --md-code: #a9b665;
 }
+/* Vesper — a near-black, low-chroma theme with warm apricot/mint accents.
+   (Rauno Freiberg, vesper.) */
+:root.theme-vesper {
+  --bg: #101010; --bg-2: #161616; --border: #282828;
+  --fg: #ffffff; --fg-dim: #a0a0a0; --accent: #ffc799; --accent-2: #99ffe4;
+  --code-bg: #1c1c1c; --code-surface: #101010;
+}
+/* Flexoki Dark — an inky warm-grey scale with orange/blue accents.
+   (Steph Ango, flexoki.) */
+:root.theme-flexoki-dark {
+  --bg: #100f0f; --bg-2: #1c1b1a; --border: #282726;
+  --fg: #cecdc3; --fg-dim: #878580; --accent: #da702c; --accent-2: #4385be;
+  --code-bg: #1c1b1a; --code-surface: #100f0f;
+}
 :root.theme-catppuccin-latte {
   --bg: #eff1f5; --bg-2: #e6e9ef; --border: #ccd0da;
   --fg: #4c4f69; --fg-dim: #8c8fa1; --accent: #1e66f5; --accent-2: #8839ef;
@@ -321,6 +378,37 @@
   --bg: #fafafa; --bg-2: #f3f3f0; --border: #e6e7e8;
   --fg: #5b6773; --fg-dim: #97989e; --accent: #399ee6; --accent-2: #f9ae58;
   --code-bg: #f3f3f0; --code-surface: #fafafa;
+}
+/* Flexoki Light. (Steph Ango, flexoki — the paper-white variant; markdown
+   tokens derive.) */
+:root.theme-flexoki-light {
+  --bg: #fffcf0; --bg-2: #f2f0e5; --border: #e6e4d9;
+  --fg: #100f0f; --fg-dim: #6f6e69; --accent: #bc5215; --accent-2: #205ea6;
+  --code-bg: #f2f0e5; --code-surface: #fffcf0;
+}
+/* Kanagawa Lotus. (rebelot/kanagawa.nvim — the light "lotus" variant;
+   markdown tokens derive.) */
+:root.theme-kanagawa-lotus {
+  --bg: #f2ecbc; --bg-2: #e5ddb0; --border: #8a8980;
+  --fg: #545464; --fg-dim: #716e61; --accent: #4d699b; --accent-2: #624c83;
+  --code-bg: #e5ddb0; --code-surface: #f2ecbc;
+}
+/* Everforest Light (the "hard" light background). The accents are NOT
+   upstream's green/purple (#8da101 / #df69ba compute 2.81:1 / 2.96:1 on this
+   ground — under the 3:1 floor) but Everforest's OWN blue/red, which clear
+   it (3.26:1 / 3.17:1). The catalog swatch mirrors this. */
+:root.theme-everforest-light {
+  --bg: #fffbef; --bg-2: #f8f5e4; --border: #edeada;
+  --fg: #5c6a72; --fg-dim: #829181; --accent: #3a94c5; --accent-2: #f85552;
+  --code-bg: #f8f5e4; --code-surface: #fffbef;
+}
+/* Gruvbox Material Light (the "hard" light background) — the light sibling
+   of the dark block above. (sainnhe/gruvbox-material; markdown tokens
+   derive.) */
+:root.theme-gruvbox-material-light {
+  --bg: #f9f5d7; --bg-2: #f5edca; --border: #f2e5bc;
+  --fg: #654735; --fg-dim: #7c6f64; --accent: #45707a; --accent-2: #945e80;
+  --code-bg: #f5edca; --code-surface: #f9f5d7;
 }
 /* On light themes the most-prominent text must be dark, not white. */
 /* Light-theme overrides apply to ALL light themes via the generic marker class

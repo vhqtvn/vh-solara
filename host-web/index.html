@@ -45,12 +45,12 @@
           if (!raw) return;
           var id = JSON.parse(raw).data;
           var ids =
-            ",dim,midnight,hc,oled,oled-violet,shire-dark,tokyonight,dracula,nord,catppuccin,gruvbox,rose-pine,one-dark,everforest,ayu,solarized-dark,monokai,kanagawa,material,synthwave-84,night-owl,cobalt2,catppuccin-macchiato,catppuccin-frappe,kanagawa-dragon,gruvbox-material,light,shire-light,solarized-light,catppuccin-latte,rose-pine-dawn,paper,paper-color,eink,eink-color,one-light,ayu-light,";
+            ",dim,midnight,hc,oled,oled-violet,oled-ayu,shire-dark,tokyonight,tokyonight-storm,dracula,nord,catppuccin,gruvbox,rose-pine,rose-pine-moon,one-dark,everforest,ayu,ayu-dark,solarized-dark,monokai,kanagawa,material,synthwave-84,night-owl,cobalt2,catppuccin-macchiato,catppuccin-frappe,kanagawa-dragon,gruvbox-material,vesper,flexoki-dark,light,shire-light,solarized-light,catppuccin-latte,rose-pine-dawn,paper,paper-color,eink,eink-color,one-light,ayu-light,flexoki-light,kanagawa-lotus,everforest-light,gruvbox-material-light,";
           if (id && ids.indexOf("," + id + ",") !== -1 && id !== "dark") {
             var el = document.documentElement;
             el.classList.add("theme-" + id);
             if (
-              ",light,shire-light,solarized-light,catppuccin-latte,rose-pine-dawn,paper,paper-color,eink,eink-color,one-light,ayu-light,".indexOf(
+              ",light,shire-light,solarized-light,catppuccin-latte,rose-pine-dawn,paper,paper-color,eink,eink-color,one-light,ayu-light,flexoki-light,kanagawa-lotus,everforest-light,gruvbox-material-light,".indexOf(
                 "," + id + ",",
               ) !== -1
             )

@@ -106,6 +106,11 @@ body {
   --fg: #d8d2e8; --fg-dim: #8d87a0; --accent: #a277ff;
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
+:root.theme-oled-ayu {
+  --bg: #000000; --bg-soft: #0c0e13; --border: #383e4c;
+  --fg: #cccac2; --fg-dim: #8a9199; --accent: #ffcc66;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
 :root.theme-shire-dark {
   --bg: #1b1815; --bg-soft: #23201c; --border: #413e3a;
   --fg: #ebe0d1; --fg-dim: #83796f; --accent: #7a8a5a;
@@ -114,6 +119,11 @@ body {
 :root.theme-tokyonight {
   --bg: #1a1b26; --bg-soft: #1f2335; --border: #2f334d;
   --fg: #c0caf5; --fg-dim: #7a82a8; --accent: #7aa2f7;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-tokyonight-storm {
+  --bg: #24283b; --bg-soft: #292e42; --border: #3b4261;
+  --fg: #c0caf5; --fg-dim: #a9b1d6; --accent: #7aa2f7;
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-dracula {
@@ -141,6 +151,11 @@ body {
   --fg: #e0def4; --fg-dim: #908caa; --accent: #9ccfd8;
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
+:root.theme-rose-pine-moon {
+  --bg: #232136; --bg-soft: #2a273f; --border: #44415a;
+  --fg: #e0def4; --fg-dim: #908caa; --accent: #9ccfd8;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
 :root.theme-one-dark {
   --bg: #282c34; --bg-soft: #2c313a; --border: #3e4451;
   --fg: #abb2bf; --fg-dim: #828997; --accent: #61afef;
@@ -154,6 +169,11 @@ body {
 :root.theme-ayu {
   --bg: #1f2430; --bg-soft: #232834; --border: #383e4c;
   --fg: #cccac2; --fg-dim: #8a9199; --accent: #ffcc66;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-ayu-dark {
+  --bg: #0d1017; --bg-soft: #10141c; --border: #262a33;
+  --fg: #bfbdb6; --fg-dim: #5a6673; --accent: #e6b450;
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-solarized-dark {
@@ -209,6 +229,16 @@ body {
 :root.theme-gruvbox-material {
   --bg: #1d2021; --bg-soft: #282828; --border: #3c3836;
   --fg: #d4be98; --fg-dim: #a89984; --accent: #7daea3;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-vesper {
+  --bg: #101010; --bg-soft: #161616; --border: #282828;
+  --fg: #ffffff; --fg-dim: #a0a0a0; --accent: #ffc799;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-flexoki-dark {
+  --bg: #100f0f; --bg-soft: #1c1b1a; --border: #282726;
+  --fg: #cecdc3; --fg-dim: #878580; --accent: #da702c;
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 
@@ -285,5 +315,31 @@ body {
   color-scheme: light;
   --bg: #fafafa; --bg-soft: #f3f3f0; --border: #e6e7e8;
   --fg: #5b6773; --fg-dim: #97989e; --accent: #399ee6;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-flexoki-light {
+  color-scheme: light;
+  --bg: #fffcf0; --bg-soft: #f2f0e5; --border: #e6e4d9;
+  --fg: #100f0f; --fg-dim: #6f6e69; --accent: #bc5215;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-kanagawa-lotus {
+  color-scheme: light;
+  --bg: #f2ecbc; --bg-soft: #e5ddb0; --border: #8a8980;
+  --fg: #545464; --fg-dim: #716e61; --accent: #4d699b;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+/* Everforest Light: --accent is Everforest's blue, not upstream's green (the
+ * green computes 2.81:1 on this ground — see the SPA tokens.css block). */
+:root.theme-everforest-light {
+  color-scheme: light;
+  --bg: #fffbef; --bg-soft: #f8f5e4; --border: #edeada;
+  --fg: #5c6a72; --fg-dim: #829181; --accent: #3a94c5;
+  --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+}
+:root.theme-gruvbox-material-light {
+  color-scheme: light;
+  --bg: #f9f5d7; --bg-soft: #f5edca; --border: #f2e5bc;
+  --fg: #654735; --fg-dim: #7c6f64; --accent: #45707a;
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }

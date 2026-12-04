@@ -162,3 +162,208 @@ test("markdown code blocks use the light syntax sheet on every light theme (not 
   const baseColor = await block.evaluate((el) => getComputedStyle(el).color);
   expect(channelSum(baseColor)).toBeLessThan(500);
 });
+
+// Probe: the engine-serialized background a given declaration computes to on
+// this page (the theme-tokens.spec.ts idiom) — both sides of the assertion go
+// through the identical var → computed serialization, so an exact string
+// comparison is valid and no palette value is hardcoded here.
+async function probeBackground(page: import("@playwright/test").Page, decl: string): Promise<string> {
+  return page.evaluate((d) => {
+    const el = document.createElement("div");
+    el.style.cssText = `${d};position:fixed;left:-9999px;top:-9999px;`;
+    document.body.appendChild(el);
+    const v = getComputedStyle(el).backgroundColor;
+    el.remove();
+    return v;
+  }, decl);
+}
+
+test("markdown code block background follows the theme's --code-bg in light themes (no fixed white slab)", async ({ page }) => {
+  // The bug: the light syntax sheet's block rule (.theme-light-scoped .chroma,
+  // specificity 0,2,0) outranked the theme-driven `.md pre { background:
+  // var(--code-bg) }` (0,1,1), so EVERY light theme painted its chat code
+  // blocks #ffffff — a white slab on cream/paper themes. Dark themes were
+  // token-driven all along (the dark sheet's `.chroma` rule is unscoped and
+  // loses), which is the mechanism light must match.
+  await page.goto(projectUrl("/"));
+  await page.getByRole("button", { name: /Demo session/ }).click();
+  // See the test above: Deferred occlusion-virtualizes rows, so surface m2
+  // (the message carrying the ```go fence) before reading its block.
+  await page.locator(".msg.assistant").first().evaluate((el) => el.scrollIntoView());
+  const block = page.locator(".md pre.chroma").first();
+  await expect(block).toBeVisible({ timeout: 8000 });
+
+  // The contract, per theme: the settled daemon-rendered block paints EXACTLY
+  // what `background: var(--code-bg)` computes to on this page — the block
+  // follows the theme's code-surface token, never the stylesheet's own color.
+  const assertBlockFollowsCodeBg = async (label: string) => {
+    const expected = await probeBackground(page, "background: var(--code-bg)");
+    await expect
+      .poll(() => block.evaluate((el) => getComputedStyle(el).backgroundColor), { timeout: 4000, message: `${label}: block background` })
+      .toBe(expected);
+    return expected;
+  };
+
+  // DARK (default boot): the mechanism light must match.
+  await assertBlockFollowsCodeBg("dark");
+
+  // LIGHT matrix — switched LIVE through the real ThemePicker (no reload; the
+  // already-rendered block must restyle in place). Covers a neutral light
+  // theme, the cream/paper family, and e-ink (a light theme that carries the
+  // light marker too).
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  const LIGHT_THEMES = ["Light", "Shire (light)", "Paper", "Paper Color", "Rosé Pine Dawn", "Flexoki Light", "Gruvbox Material Light", "E Ink"];
+  for (const name of LIGHT_THEMES) {
+    await dialog.locator(`[role="option"][title="${name}"]`).click();
+    await expect(page.locator("html")).toHaveClass(/theme-light-scoped/);
+
+    // Token-driven (the mechanism) …
+    const bg = await assertBlockFollowsCodeBg(name);
+    // … and the token is a readable LIGHT surface: the light syntax sheet's
+    // token colors are dark, so a dark --code-bg (e.g. a light theme that
+    // never declared one inheriting the dark base default) would render
+    // unreadable code. Sum > 600 rules out the dark base default (#161b22 ≈ 81).
+    expect(channelSum(bg), `${name}: --code-bg must be a light surface`).toBeGreaterThan(600);
+    const token = block.locator(".k, .kd, .kr").first();
+    expect(channelSum(await token.evaluate((el) => getComputedStyle(el).color)), `${name}: keyword readable`).toBeLessThan(500);
+  }
+
+  // Back to dark: still token-driven (dark rendering is unchanged by the fix).
+  await dialog.locator('[role="option"][title="Dark"]').click();
+  await expect(page.locator("html")).not.toHaveClass(/theme-light-scoped/);
+  await assertBlockFollowsCodeBg("dark (restored)");
+});
+
+// The value a theme's OWN stylesheet block declares for a token — "" when no
+// block declares it (the theme then resolves the base :root default, or the
+// light-scoped default). Read from the LOADED stylesheets, so "a theme's
+// explicit declaration still wins" is asserted without hardcoding a palette
+// value here.
+async function declaredToken(page: import("@playwright/test").Page, themeId: string, token: string): Promise<string> {
+  return page.evaluate(
+    ({ themeId, token }) => {
+      const want = `:root.theme-${themeId}`;
+      const scan = (rules: CSSRuleList): string => {
+        for (const rule of Array.from(rules)) {
+          if (rule instanceof CSSStyleRule && rule.selectorText.split(",").some((s) => s.trim() === want)) {
+            const v = rule.style.getPropertyValue(token).trim();
+            if (v) return v;
+          }
+          // Grouping rules (@media / @supports / @layer) and nested rules.
+          const nested = (rule as CSSRule & { cssRules?: CSSRuleList }).cssRules;
+          if (nested) {
+            const v = scan(nested);
+            if (v) return v;
+          }
+        }
+        return "";
+      };
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          const v = scan(sheet.cssRules);
+          if (v) return v;
+        } catch {
+          /* cross-origin sheet without cssRules access — not ours */
+        }
+      }
+      return "";
+    },
+    { themeId, token },
+  );
+}
+
+test("--code-surface resolves to a light surface in every light theme (diff/tool surfaces are not dark slabs)", async ({ page }) => {
+  // The bug — the --code-surface sibling of the test above. --code-surface's
+  // base :root default is the DARK surface, and the light themes that declare
+  // no --code-surface of their own (rose-pine-dawn, solarized-light,
+  // catppuccin-latte, custom light themes) inherited it: every
+  // var(--code-surface) consumer (tool output/edit parts, .vh-diff, the logs /
+  // update / health surfaces) painted a near-black slab under the light
+  // themes' dark text. Dark themes were token-driven all along and must not
+  // change.
+  await page.goto(projectUrl("/"));
+  // Real consumer: the Changes view's diff container (.vh-diff — the chat-diff
+  // / git-pane surface, legacy/70-composer-diff-git.css:
+  // `background: var(--code-surface)`). Server-rendered diff, no disclosure
+  // state to reset on a re-render, and read-only w.r.t. the shared fixture
+  // backend (theme is per-context client state).
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByText("parser.go").click();
+  const diff = page.locator(".vh-diff").first();
+  await expect(diff).toBeVisible();
+
+  const htmlClasses = () => page.evaluate(() => Array.from(document.documentElement.classList));
+  // The contract, per theme:
+  //   (a) the resolved --code-surface is LIGHT on light themes (and dark on
+  //       dark ones) — channels near white; the dark base default (#0b0f14)
+  //       sums to ~46, light pages and their surfaces sum well above 600;
+  //   (b) the real consumer paints EXACTLY that token value (token-driven) —
+  //       measured on the element itself, the user-visible surface;
+  //   and where the theme's own block declares the token, that declaration is
+  //   what resolves (an explicit per-theme value beats the light-scoped
+  //   default).
+  const assertSurface = async (name: string, themeId: string, light: boolean) => {
+    const token = await probeBackground(page, "background: var(--code-surface)");
+    await expect
+      .poll(() => diff.evaluate((el) => getComputedStyle(el).backgroundColor), { timeout: 4000, message: `${name}: .vh-diff background` })
+      .toBe(token);
+    const painted = await diff.evaluate((el) => getComputedStyle(el).backgroundColor);
+    if (light) {
+      expect(channelSum(token), `${name}: --code-surface must be a light surface`).toBeGreaterThan(600);
+      expect(channelSum(painted), `${name}: .vh-diff must paint a light surface`).toBeGreaterThan(600);
+    } else {
+      expect(channelSum(token), `${name}: dark themes keep a dark code surface`).toBeLessThan(600);
+    }
+    const declared = await declaredToken(page, themeId, "--code-surface");
+    if (declared) {
+      expect(token, `${name}: explicit --code-surface wins over the light-scoped default`).toBe(
+        await probeBackground(page, `background: ${declared}`),
+      );
+    }
+  };
+
+  // DARK (default boot): token-driven, and equal to the theme block's own value.
+  await assertSurface("dark", "dark", false);
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+
+  // DARK sanity through the picker: a dark theme that declares NO
+  // --code-surface still resolves the dark base default — the light-scoped
+  // default must not leak into dark themes (they never carry the marker).
+  await dialog.locator('[role="option"][title="Ayu Mirage"]').click();
+  await expect.poll(htmlClasses, { message: "Ayu Mirage: html classes" }).toContain("theme-ayu");
+  expect(await htmlClasses()).not.toContain("theme-light-scoped");
+  await assertSurface("Ayu Mirage (declares no --code-surface)", "ayu", false);
+
+  // LIGHT matrix — switched LIVE through the real ThemePicker (no reload; the
+  // already-rendered surface must restyle in place). The first three declare
+  // no --code-surface: they are the bug. The controls declare it — `Light`
+  // pins it to its --bg-2 value (NOT the light-scoped default's --bg
+  // relation, so it proves the explicit value wins), Flexoki Light and E Ink
+  // pin it to their page surface.
+  const LIGHT_THEMES: [string, string][] = [
+    ["Rosé Pine Dawn", "rose-pine-dawn"],
+    ["Solarized (light)", "solarized-light"],
+    ["Catppuccin Latte", "catppuccin-latte"],
+    ["Light", "light"],
+    ["Flexoki Light", "flexoki-light"],
+    ["E Ink", "eink"],
+  ];
+  for (const [name, id] of LIGHT_THEMES) {
+    await dialog.locator(`[role="option"][title="${name}"]`).click();
+    await expect.poll(htmlClasses, { message: `${name}: html classes` }).toContain(`theme-${id}`);
+    await expect.poll(htmlClasses, { message: `${name}: light marker` }).toContain("theme-light-scoped");
+    await assertSurface(name, id, true);
+  }
+
+  // Back to dark: still token-driven with the theme's own value (dark
+  // rendering is unchanged by the fix).
+  await dialog.locator('[role="option"][title="Dark"]').click();
+  await expect.poll(htmlClasses, { message: "dark (restored): html classes" }).toContain("theme-dark");
+  expect(await htmlClasses()).not.toContain("theme-light-scoped");
+  await assertSurface("dark (restored)", "dark", false);
+});

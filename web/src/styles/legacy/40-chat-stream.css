@@ -311,6 +311,15 @@
   padding: 10px 12px;
   overflow-x: auto;
 }
+/* Settled code blocks arrive server-highlighted as `<pre class="chroma">`. The
+   light syntax sheet pins `.theme-light-scoped .chroma` to a fixed white
+   (highlight.generated.css, specificity 0,2,0), which outranks the
+   theme-driven rule above (0,1,1) and painted every light theme's blocks
+   #ffffff — a white slab on cream/paper themes. The dark sheet's `.chroma`
+   rule is unscoped and loses, so dark blocks already follow --code-bg; this
+   restores the same winner in light themes (0,3,1). Markdown blocks only:
+   the CodeView file viewer owns its own `.code-content .chroma` background. */
+:root.theme-light-scoped .md pre { background: var(--code-bg); }
 /* Pre inside a .code-block wrapper drops its own margin (the wrapper owns it). */
 .md .code-block > pre { margin: 0; }
 /* Word-wrap toggle (.code-wrap button flips this on per block): switches from

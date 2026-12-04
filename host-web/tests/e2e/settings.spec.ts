@@ -390,7 +390,7 @@ test.describe("settings popover", () => {
     // The host offers the curated catalog ONLY — no "Custom…" (the SPA's
     // user-built theme is deliberately not host-offerable in v1).
     await expect(page.locator('[data-testid="theme-custom"]')).toHaveCount(0);
-    await expect(grid.locator('[role="option"]')).toHaveCount(38);
+    await expect(grid.locator('[role="option"]')).toHaveCount(48);
 
     // Pick a LIGHT theme: theme class + light marker + color-scheme flip +
     // the pane surface (body bg) painted from the theme palette.
