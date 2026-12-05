@@ -32,7 +32,7 @@
 }
 
 .state {
-  color: var(--warn);
+  color: var(--warn-fg);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -93,7 +93,7 @@
 /* The one-tap replacement is the highest-agency action — visually distinct
    (the operator must notice it sends a NEW message). */
 .replace {
-  color: var(--warn);
+  color: var(--warn-fg);
   font-weight: 600;
 }
 

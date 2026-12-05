@@ -52,9 +52,13 @@
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
   border-radius: 6px;
 }
-/* .tool-diag / .tool-diag-loc stay :global — queried by smoke.spec.ts. */
+/* .tool-diag / .tool-diag-loc stay :global — queried by smoke.spec.ts.
+   The location paints with --danger-text (the danger TEXT token: the
+   mid-tone in dark themes, the darkened --danger-fg in light scope) — not
+   with the --danger mid-tone, which read ≈2.1–2.6:1 on the light danger
+   tint (the token reads 4.1–4.9:1 there). */
 :global(.tool-diag) { color: var(--fg); overflow-wrap: anywhere; }
-:global(.tool-diag-loc) { color: var(--danger); font-variant-numeric: tabular-nums; }
+:global(.tool-diag-loc) { color: var(--danger-text); font-variant-numeric: tabular-nums; }
 
 /* Compact activity row (used inside .activity). The whole head is the toggle;
    expanding reveals the command + output below. */

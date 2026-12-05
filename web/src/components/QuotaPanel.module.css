@@ -31,6 +31,6 @@
 .quota-fill:global(.warn) { background: var(--warn); }
 .quota-fill:global(.hot) { background: var(--danger); }
 .quota-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--fg-dim); margin-top: 5px; }
-:global(.quota-pace.ok) { color: var(--ok); }
-:global(.quota-pace.warn) { color: var(--warn); }
-:global(.quota-pace.hot) { color: var(--danger); }
+:global(.quota-pace.ok) { color: var(--ok-fg); }
+:global(.quota-pace.warn) { color: var(--warn-fg); }
+:global(.quota-pace.hot) { color: var(--danger-text); }

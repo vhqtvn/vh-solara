@@ -84,6 +84,6 @@
 }
 .err {
   font-size: 11px;
-  color: var(--warn);
+  color: var(--warn-fg);
   margin-top: 6px;
 }

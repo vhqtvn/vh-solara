@@ -65,7 +65,7 @@
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  color: var(--ok, var(--accent));
+  color: var(--ok-fg, var(--accent));
   font-weight: 600;
 }
 .loading,
@@ -76,7 +76,7 @@
   line-height: 1.5;
 }
 .err {
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 .retryInline {
   font: inherit;

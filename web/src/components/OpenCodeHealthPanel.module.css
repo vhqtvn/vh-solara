@@ -101,7 +101,7 @@
   font-size: 12.5px;
   line-height: 1.45;
   font-weight: 600;
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 .och-down.capped {
   color: var(--danger-fg);
@@ -184,7 +184,7 @@
 }
 .och-logerr {
   font-size: 11px;
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 
 /* ── Actions ────────────────────────────────────────────────────────────── */
@@ -246,7 +246,7 @@
 .och-confirm-warn {
   font-size: 12px;
   line-height: 1.45;
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 .och-cancel {
   display: inline-flex;

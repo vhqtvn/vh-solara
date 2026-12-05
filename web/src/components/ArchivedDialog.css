@@ -80,7 +80,7 @@
   font-size: 12px;
   word-break: break-word;
   background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 @media (hover: none) {
   .arch-restore { opacity: 1; }

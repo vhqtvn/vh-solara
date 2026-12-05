@@ -84,7 +84,7 @@
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
   background: var(--bg);
-  color: var(--warn);
+  color: var(--warn-fg);
   font-size: var(--text-xs, 12px);
   font-weight: 600;
   white-space: nowrap;

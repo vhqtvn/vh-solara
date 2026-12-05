@@ -38,7 +38,7 @@
 }
 .err {
   font-size: 12.5px;
-  color: var(--warn);
+  color: var(--warn-fg);
   padding: 4px 2px;
   line-height: 1.5;
   word-break: break-word;
@@ -46,7 +46,7 @@
 .ok {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ok);
+  color: var(--ok-fg);
   padding: 4px 2px;
 }
 
@@ -120,7 +120,7 @@
   overflow-wrap: anywhere;
 }
 .errText {
-  color: var(--warn);
+  color: var(--warn-fg);
   overflow-wrap: anywhere;
 }
 
@@ -173,7 +173,7 @@
   background: var(--fg-dim);
 }
 .badgeOn {
-  color: var(--ok);
+  color: var(--ok-fg);
   border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
 }
 .badgeOn::before {
@@ -218,7 +218,7 @@
   cursor: default;
 }
 .miniDanger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .miniDanger:hover {
   border-color: var(--danger);
@@ -288,7 +288,7 @@
   overflow-wrap: anywhere;
 }
 .noteErr {
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 
 /* ── Add device ────────────────────────────────────────────────────── */

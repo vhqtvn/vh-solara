@@ -38,7 +38,7 @@
 /* Outcome-unknown: warn posture — the reply may have been applied; never a
    "failed" claim. The Retry affordance is the recovery path. */
 .reply-status.unknown {
-  color: var(--warn);
+  color: var(--warn-fg);
   background: color-mix(in srgb, var(--warn) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
 }
@@ -65,7 +65,7 @@
 .reply-retry {
   border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
   background: color-mix(in srgb, var(--warn) 14%, var(--bg-2));
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 .reply-retry:hover {
   background: color-mix(in srgb, var(--warn) 22%, var(--bg-2));

@@ -2,13 +2,16 @@
 // Unit tests for the display-only session-title replacement resolver in
 // projectSettings.ts. Covers the PURE compile/apply functions (no global state)
 // and the signal-backed displayName() (cache identity + never-throws).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	agentDisplay,
 	applyNameReplacements,
+	colorTextVar,
 	compileNameReplacements,
 	compileNameReplacementErrors,
 	displayName,
 	nameReplacementErrors,
+	refreshProjectSettings,
 	setNameReplacements,
 	type NameReplacementRule,
 } from "../../src/projectSettings";
@@ -225,5 +228,56 @@ describe("displayName() — signal-backed resolver", () => {
 		} finally {
 			restore();
 		}
+	});
+});
+
+describe("agent chip colours — a status-coloured label uses the status TEXT tokens", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("colorTextVar maps the status names to the text tokens and leaves the other names on their own colour", () => {
+		// --ok / --warn / --danger are fills and dots; as TEXT on the light
+		// themes they read faint, so the chip label takes the text tokens
+		// (which alias the mid-tones in dark themes). --danger-text, not
+		// --danger-fg: in dark themes --danger-fg is the pink that sits ON
+		// danger fills.
+		expect(colorTextVar("ok")).toBe("var(--ok-fg)");
+		expect(colorTextVar("success")).toBe("var(--ok-fg)");
+		expect(colorTextVar("warn")).toBe("var(--warn-fg)");
+		expect(colorTextVar("warning")).toBe("var(--warn-fg)");
+		expect(colorTextVar("danger")).toBe("var(--danger-text)");
+		expect(colorTextVar("error")).toBe("var(--danger-text)");
+		// No separate text form for these: they already read on light surfaces.
+		expect(colorTextVar("accent")).toBe("var(--accent)");
+		expect(colorTextVar("accent2")).toBe("var(--accent-2)");
+		expect(colorTextVar("muted")).toBe("var(--fg-dim)");
+		// Unknown / absent names never reach the DOM.
+		expect(colorTextVar("#ff0000")).toBe("");
+		expect(colorTextVar(undefined)).toBe("");
+	});
+
+	it("agentDisplay carries textColor beside the fill colour — fills keep the mid-tone", async () => {
+		// The setter is module-private; the public path is refreshProjectSettings()
+		// over a stubbed fetch.
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					agentStyles: {
+						good: { label: "G", color: "ok", style: "soft" },
+						slow: { label: "S", color: "warning", style: "outline" },
+						bad: { label: "B", color: "error", style: "solid" },
+						plain: { label: "P", color: "accent", style: "soft" },
+					},
+				}),
+			}),
+		);
+		await refreshProjectSettings();
+		expect(agentDisplay("good")).toMatchObject({ color: "var(--ok)", textColor: "var(--ok-fg)" });
+		expect(agentDisplay("slow")).toMatchObject({ color: "var(--warn)", textColor: "var(--warn-fg)" });
+		expect(agentDisplay("bad")).toMatchObject({ color: "var(--danger)", textColor: "var(--danger-text)" });
+		expect(agentDisplay("plain")).toMatchObject({ color: "var(--accent)", textColor: "var(--accent)" });
 	});
 });

@@ -50,7 +50,7 @@
 .git-stage-row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-top: 1px solid var(--border); font-size: 13px; }
 .git-stage-row.staged { background: color-mix(in srgb, var(--ok) 8%, transparent); }
 .git-stage-x { width: 14px; text-align: center; color: var(--fg-dim); }
-.git-stage-row.staged .git-stage-x { color: var(--ok); }
+.git-stage-row.staged .git-stage-x { color: var(--ok-fg); }
 .git-stage-name { flex: 1; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-mini {
   flex: 0 0 auto; min-width: 24px; height: 24px; padding: 0 7px;
@@ -60,7 +60,7 @@
 }
 .git-mini:hover:not(:disabled) { border-color: var(--accent); }
 .git-mini:disabled { opacity: 0.5; cursor: default; }
-.git-mini.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+.git-mini.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger-text); }
 .git-commit { padding: 8px 10px; border-top: 1px solid var(--border); }
 .git-commit-msg {
   width: 100%; resize: vertical; box-sizing: border-box;
@@ -84,7 +84,7 @@
   background: color-mix(in srgb, var(--warn) 8%, transparent);
   font-size: 13px;
 }
-.git-uncertain-title { font-weight: 600; color: var(--warn); }
+.git-uncertain-title { font-weight: 600; color: var(--warn-fg); }
 .git-uncertain-detail { margin-top: 4px; color: var(--fg); }
 .git-uncertain-log { margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 6px; font-size: 12px; }
 .git-uncertain-log-head { color: var(--fg-dim); margin-bottom: 4px; }
@@ -98,7 +98,7 @@
 .git-uncertain-empty { color: var(--fg-dim); font-family: inherit; }
 /* Failed reconcile (reads unreadable): warn-toned honesty line, still not a
    "failed" claim — the outcome remains unknown. */
-.git-uncertain-refresh-failed { margin-top: 6px; color: var(--warn); }
+.git-uncertain-refresh-failed { margin-top: 6px; color: var(--warn-fg); }
 .git-uncertain .git-mini { margin-top: 6px; }
 
 /* --- professional-pass refinements (from shard 80; base+refinement moved

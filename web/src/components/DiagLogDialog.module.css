@@ -49,7 +49,7 @@
   border-bottom: 1px solid var(--border);
 }
 .caps .on {
-  color: var(--ok, var(--accent));
+  color: var(--ok-fg, var(--accent));
   font-weight: 600;
 }
 .caps .off {
@@ -94,11 +94,11 @@
   margin: 0 0 6px;
   font-size: 11.5px;
   line-height: 1.45;
-  color: var(--ok, var(--accent));
+  color: var(--ok-fg, var(--accent));
   overflow-wrap: anywhere;
 }
 .copyStatusErr {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 /* The whole list is one selectable <pre> (newest first) so the operator can
    drag-select a range or hit Copy all. Plain monospaced, wrapped. */

@@ -189,9 +189,12 @@
   white-space: nowrap;
 }
 /* Project-styled agent badge: a colored chip in one of three variants. Color is
-   a sanitized theme token (var(--agent-color), set inline); never a raw value. */
+    a sanitized theme token (var(--agent-color), set inline); never a raw value.
+    The label takes --agent-color-fg (the status TEXT token for a status colour
+    — readable on light themes, the mid-tone in dark ones); the tint and the
+    solid fill keep --agent-color. */
 .msg-agent.styled {
-  color: var(--agent-color, var(--accent));
+  color: var(--agent-color-fg, var(--agent-color, var(--accent)));
   background: color-mix(in srgb, var(--agent-color, var(--accent)) 16%, transparent);
   border: 1px solid transparent;
   font-weight: 600;

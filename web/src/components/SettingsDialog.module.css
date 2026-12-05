@@ -11,7 +11,7 @@
 .term-sess-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--bg-2); }
 .term-sess-dir { font-family: var(--font-mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-sess-meta { flex: 1; font-size: 11px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.term-sess-kill { flex: 0 0 auto; padding: 5px 12px; font: inherit; font-size: 12px; background: var(--bg); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border)); border-radius: 6px; cursor: pointer; }
+.term-sess-kill { flex: 0 0 auto; padding: 5px 12px; font: inherit; font-size: 12px; background: var(--bg); color: var(--danger-text); border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border)); border-radius: 6px; cursor: pointer; }
 .term-sess-kill:hover { background: color-mix(in srgb, var(--danger) 14%, var(--bg)); }
 :global(.term-sess-preview) { margin: 0; padding: 8px 10px; font: 11px/1.45 var(--font-mono); color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 96px; overflow-y: auto; border-top: 1px solid var(--border); }
 
@@ -28,7 +28,7 @@
 .custom-theme-import { display: flex; gap: 6px; }
 .custom-theme-import input { flex: 1 1 auto; min-width: 0; }
 .custom-theme-import button { flex: 0 0 auto; }
-.setting-err { color: var(--danger); }
+.setting-err { color: var(--danger-text); }
 
 /* Install-app button in Settings → App. */
 .install-app-btn {
@@ -62,8 +62,8 @@
   flex: 0 0 auto; padding: 1px 6px; border-radius: 4px;
   font-size: 10px; font-weight: 600; letter-spacing: 0.04em;
 }
-.pwa-diag-chip[data-status="ok"] { background: color-mix(in srgb, var(--ok) 22%, var(--bg-2)); color: var(--ok); }
-.pwa-diag-chip[data-status="warn"] { background: color-mix(in srgb, var(--warn) 22%, var(--bg-2)); color: var(--warn); }
+.pwa-diag-chip[data-status="ok"] { background: color-mix(in srgb, var(--ok) 22%, var(--bg-2)); color: var(--ok-fg); }
+.pwa-diag-chip[data-status="warn"] { background: color-mix(in srgb, var(--warn) 22%, var(--bg-2)); color: var(--warn-fg); }
 .pwa-diag-chip[data-status="bad"] { background: color-mix(in srgb, var(--danger) 22%, var(--bg-2)); color: var(--danger-fg); }
 /* E Ink Colour only: the 22% danger tint flattens the chip against the
    saturated --danger-fg text (<4.5:1). Darken the TEXT, not the tint, so the

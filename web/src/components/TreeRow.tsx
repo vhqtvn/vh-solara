@@ -247,7 +247,11 @@ export function TreeRow(props: TreeRowProps) {
             <span
               class="tree-agent"
               data-chip={chip()!.style}
-              style={chip()!.color ? { "--agent-color": chip()!.color! } : undefined}
+              style={
+                chip()!.color
+                  ? { "--agent-color": chip()!.color!, "--agent-color-fg": chip()!.textColor ?? chip()!.color! }
+                  : undefined
+              }
               data-tip=""
             >
               {chip()!.label}

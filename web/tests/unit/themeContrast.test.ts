@@ -18,11 +18,17 @@
 //
 //   --fg        vs --bg            ≥ 4.5
 //   --fg-dim    vs --code-surface  ≥ 3.0   (.msg-inspect paints on --code-surface)
-//   --ok-fg / --warn-fg / --info-fg / --danger-fg vs --code-surface ≥ 4.5
-//                                       (.ocu-restart-result paints on --code-surface)
+//   --ok-fg / --warn-fg / --info-fg / --danger-fg / --danger-text
+//                                       vs --code-surface ≥ 4.5
+//                                       (status text paints on --code-surface)
 //
 // plus a structural floor for EVERY catalog theme, dark ones included: the
 // guarded text tokens must resolve (a deleted base default fails here).
+//
+// --danger-text is the danger TEXT token (it follows --danger-fg in light
+// scope and aliases the --danger mid-tone in dark themes, where --danger-fg is
+// the pink that sits ON danger fills — see statusTextTokens.test.ts). In dark
+// themes it is invariance-checked against --danger like the other text tokens.
 //
 // The browser-truth twin of this guard is the "--code-surface text contrast: status text ≥ 4.5:1 in every light theme (custom light included), dim text ≥ 3:1 in every catalog light theme — no ledger, no exceptions"
 // test in web/tests/e2e/theme.spec.ts, which measures the real
@@ -162,7 +168,7 @@ function contrast(a: Rgb, b: Rgb): number {
 // ---------------------------------------------------------------------------
 
 /** Text tokens every catalog theme must RESOLVE (dark themes inherit the base defaults). */
-const MUST_RESOLVE = ["--fg", "--fg-dim", "--code-surface", "--ok-fg", "--warn-fg", "--info-fg", "--danger-fg"];
+const MUST_RESOLVE = ["--fg", "--fg-dim", "--code-surface", "--ok-fg", "--warn-fg", "--info-fg", "--danger-fg", "--danger-text"];
 
 const FLOORS = [
   { token: "--fg", against: "--bg", min: 4.5 },
@@ -171,6 +177,7 @@ const FLOORS = [
   { token: "--warn-fg", against: "--code-surface", min: 4.5 },
   { token: "--info-fg", against: "--code-surface", min: 4.5 },
   { token: "--danger-fg", against: "--code-surface", min: 4.5 },
+  { token: "--danger-text", against: "--code-surface", min: 4.5 },
 ];
 
 type Violation = {
@@ -241,6 +248,9 @@ const DARK_TEXT_ALIASES: [text: string, mid: string][] = [
   ["--ok-fg", "--ok"],
   ["--warn-fg", "--warn"],
   ["--info-fg", "--info"],
+  // The danger TEXT token aliases the mid-tone in dark (NOT --danger-fg, the
+  // pink that sits on danger fills there).
+  ["--danger-text", "--danger"],
 ];
 
 function darkTextDrift(css: string): string[] {
@@ -329,5 +339,18 @@ describe("light-theme text contrast guard (foundation/tokens.css)", () => {
     const mutated = css.replace("--ok-fg: var(--ok);", "--ok-fg: #116329;");
     expect(mutated, "mutation target present").not.toBe(css);
     expect(darkTextDrift(mutated)).toEqual(expect.arrayContaining(["dark --ok-fg ≠ --ok", "oled --ok-fg ≠ --ok", "hc --ok-fg ≠ --ok"]));
+  });
+
+  it("bites: routing dark danger text through --danger-fg (the on-fill pink) drifts every dark theme", () => {
+    const mutated = css.replace("--danger-text: var(--danger);", "--danger-text: var(--danger-fg);");
+    expect(mutated, "mutation target present").not.toBe(css);
+    expect(darkTextDrift(mutated)).toEqual(expect.arrayContaining(["dark --danger-text ≠ --danger", "oled --danger-text ≠ --danger", "hc --danger-text ≠ --danger"]));
+  });
+
+  it("bites: dropping the light-scoped --danger-text alias falls back to the saturated --danger fill colour in every inheriting light theme", () => {
+    const mutated = css.replace("--danger-text: var(--danger-fg);", "");
+    expect(mutated, "mutation target present").not.toBe(css);
+    const hit = below(mutated).filter((v) => v.token === "--danger-text").map((v) => v.theme);
+    expect(hit).toEqual(expect.arrayContaining(["light", "shire-light", "solarized-light", "catppuccin-latte", "rose-pine-dawn", "kanagawa-lotus"]));
   });
 });

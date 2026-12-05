@@ -28,7 +28,7 @@
 /* Held (offline / suspected half-open): warn posture — input is NOT going
    anywhere. Never styled as an error: nothing the user did failed. */
 .term-compose.held {
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 /* Restored link with text still waiting: neutral-info posture. Deliberately
    NOT --ok green — the text is still NOT SENT until the explicit send. */

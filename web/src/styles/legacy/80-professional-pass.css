@@ -293,7 +293,7 @@ div.katex-math { display: block; overflow-x: auto; margin: 0.7em 0; text-align: 
   margin-left: auto;
   background: color-mix(in srgb, var(--danger) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
   border-radius: 8px;
   padding: 5px 10px;
   cursor: pointer;
@@ -566,9 +566,9 @@ div.katex-math { display: block; overflow-x: auto; margin: 0.7em 0; text-align: 
   margin-left: auto; flex: 0 0 auto; font-size: 10px; font-weight: 700;
   font-family: var(--font-mono); line-height: 1; padding: 0 2px;
 }
-.code-st.st-M { color: var(--warn, #e8a838); }       /* modified */
-.code-st.st-A, .code-st.st-Q { color: var(--ok, #4dd0c4); }  /* added / new(?) */
-.code-st.st-D { color: var(--danger, #ef7d57); }     /* deleted */
+.code-st.st-M { color: var(--warn-fg, #e8a838); }       /* modified */
+.code-st.st-A, .code-st.st-Q { color: var(--ok-fg, #4dd0c4); }  /* added / new(?) */
+.code-st.st-D { color: var(--danger-text, #ef7d57); }     /* deleted */
 .code-st.st-R { color: var(--accent); }              /* renamed */
 .code-tree-row.dir .code-st { font-size: 13px; }     /* the • rollup dot */
 .code-lang-select { font-size: 12px; min-width: 96px; }

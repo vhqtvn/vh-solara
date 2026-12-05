@@ -113,6 +113,20 @@ describe("TreeRow rendering (self-contained node, §3)", () => {
     expect(chip?.getAttribute("data-chip")).toBe("soft");
   });
 
+  it("gives a status-coloured agent chip a text colour beside its fill colour (text tokens, not the mid-tone)", async () => {
+    // The chip label used to inherit the agent colour outright — the status
+    // MID-TONE (--ok / --warn / --danger), faint as text on light themes. The
+    // row now publishes two inline vars: the fill colour and the text colour
+    // (a status TEXT token for the status names, identical in dark themes).
+    await seedAgentStyles({ claude: { label: "Cl", color: "ok", style: "soft" } });
+    const { container } = render(() => (
+      <TreeRow node={baseNode({ agent: "claude" })} depth={0} selected={false} displayState="filtered" onSelect={() => {}} onToggle={() => {}} />
+    ));
+    const chip = nodeButton(container as unknown as HTMLElement).querySelector(".tree-agent") as HTMLElement;
+    expect(chip.style.getPropertyValue("--agent-color")).toBe("var(--ok)");
+    expect(chip.style.getPropertyValue("--agent-color-fg")).toBe("var(--ok-fg)");
+  });
+
   // BUG FIX #5 (core): a collapsed node STILL shows its agent chip. The legacy
   // StubNode explicitly omitted it because the server omitted per-session agent
   // data for collapsed subtrees. The server-owned tree makes every node self-

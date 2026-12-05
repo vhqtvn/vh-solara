@@ -60,6 +60,6 @@
 .srv-action.accent { border-color: var(--accent); color: var(--accent); }
 .srv-action.danger { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); background: color-mix(in srgb, var(--warn) 14%, var(--bg)); }
 .srv-action.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 24%, var(--bg)); }
-.srv-action-ok { font-size: 12px; color: var(--ok); }
+.srv-action-ok { font-size: 12px; color: var(--ok-fg); }
 .srv-warn { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .srv-warn-btns { display: flex; gap: 8px; }

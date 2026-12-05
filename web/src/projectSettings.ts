@@ -17,7 +17,12 @@ export { projectNotes };
 export type AgentChipStyle = "soft" | "outline" | "solid";
 export interface AgentDisplay {
   label?: string;
-  color?: string; // a `var(--token)` string, never a raw color
+  color?: string; // a `var(--token)` string, never a raw color — the FILL colour
+  // textColor: the same colour for TEXT and icons drawn through `color`. The
+  // status mid-tones (--ok / --warn / --danger) are fills; as text on the light
+  // themes they sit around 2–3:1, so the status names resolve to their TEXT
+  // tokens here (aliases of the mid-tones in every dark theme).
+  textColor?: string;
   style: AgentChipStyle;
 }
 
@@ -37,6 +42,18 @@ const COLOR_TOKENS: Record<string, string> = {
   danger: "var(--danger)",
   error: "var(--danger)",
   muted: "var(--fg-dim)",
+};
+// The TEXT form of the status names. Only the status mid-tones need one (they
+// double as solid fills); the other names read fine as text and fall through to
+// COLOR_TOKENS. `--danger-text`, not `--danger-fg`: in dark themes --danger-fg
+// is the pink that sits ON danger fills, while --danger-text aliases --danger.
+const COLOR_TEXT_TOKENS: Record<string, string> = {
+  ok: "var(--ok-fg)",
+  success: "var(--ok-fg)",
+  warn: "var(--warn-fg)",
+  warning: "var(--warn-fg)",
+  danger: "var(--danger-text)",
+  error: "var(--danger-text)",
 };
 const CHIP_STYLES: AgentChipStyle[] = ["soft", "outline", "solid"];
 
@@ -58,6 +75,19 @@ export function colorVar(name?: string): string {
   return name ? COLOR_TOKENS[name.toLowerCase()] ?? "" : "";
 }
 
+// colorTextVar maps a stored color name to its TEXT theme var: the status text
+// token where one exists, otherwise the same var as colorVar(). "" when unknown.
+// Own-property lookups only, so an inherited key name (e.g. "constructor") can
+// never resolve to something that is not a token string.
+export function colorTextVar(name?: string): string {
+  if (!name) return "";
+  const key = name.toLowerCase();
+  return own(COLOR_TEXT_TOKENS, key) ?? own(COLOR_TOKENS, key) ?? "";
+}
+function own(map: Record<string, string>, key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
 // agentStylesRaw exposes the raw declared map for the editor (unsanitized, so it
 // shows exactly what's in the file). refreshProjectSettings keeps it current.
 export { agentStylesRaw };
@@ -65,15 +95,18 @@ export { agentStylesRaw };
 // agentDisplay resolves the sanitized treatment for an agent name, or undefined
 // when the project declared nothing usable for it. label is capped at 6 chars so
 // a chip stays terse; color must be a known token; style defaults to "soft".
+// textColor is the text-safe form of color (colorTextVar) whenever color is set.
 export function agentDisplay(name?: string): AgentDisplay | undefined {
   if (!name) return undefined;
   const raw = agentStylesRaw()[name];
   if (!raw || typeof raw !== "object") return undefined;
   const color = typeof raw.color === "string" ? COLOR_TOKENS[raw.color.toLowerCase()] : undefined;
+  // Same resolution as colorTextVar() for the declared name.
+  const textColor = typeof raw.color === "string" ? colorTextVar(raw.color) || color : undefined;
   const label = typeof raw.label === "string" ? raw.label.trim().slice(0, 6) : undefined;
   const style: AgentChipStyle = CHIP_STYLES.includes(raw.style) ? raw.style : "soft";
   if (!color && !label) return undefined; // nothing renderable
-  return { label: label || undefined, color, style };
+  return { label: label || undefined, color, textColor, style };
 }
 
 // --- Display-only session-title replacement layer -----------------------------

@@ -22,6 +22,7 @@ import {
   AGENT_CHIP_STYLES,
   AGENT_COLOR_OPTIONS,
   agentStylesRaw,
+  colorTextVar,
   colorVar,
   refreshProjectSettings,
   nameReplacements,
@@ -438,7 +439,11 @@ export default function PreferencesView() {
                     class="msg-agent"
                     classList={{ styled: styled() }}
                     data-chip={r()?.style}
-                    style={styled() && r()?.color ? { "--agent-color": colorVar(r()!.color) } : undefined}
+                    style={
+                      styled() && r()?.color
+                        ? { "--agent-color": colorVar(r()!.color), "--agent-color-fg": colorTextVar(r()!.color) || colorVar(r()!.color) }
+                        : undefined
+                    }
                   >
                     {r()?.label.trim() || `@${name}`}
                   </span>

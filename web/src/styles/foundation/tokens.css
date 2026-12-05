@@ -67,6 +67,14 @@
   --ok-fg: var(--ok);
   --warn-fg: var(--warn);
   --info-fg: var(--info);
+  /* --danger-text is the danger TEXT token — deliberately NOT --danger-fg.
+     In dark themes --danger-fg is the pink that sits ON solid danger fills
+     (the Stop button, the notification badge, the danger confirm button),
+     while flat danger text has always been the --danger mid-tone. So this
+     token aliases --danger here and follows --danger-fg only in light scope,
+     where --danger-fg is a dark red that serves flat text and the FILLED
+     consumers take var(--bg) text instead (see the light-scoped rules below). */
+  --danger-text: var(--danger);
 
   /* Elevation shadow tiers (popovers/menus → toast pills & dropdowns →
      dialogs/overlays), pure black at fixed alphas so every dark theme derives
@@ -449,6 +457,10 @@
      used to be for the same reason: 4.46:1 on that paper. The paper / e-ink
      blocks below override these with their own inks. */
   --ok-fg: #116329; --warn-fg: #7d4e00; --info-fg: #0550ae;
+  /* Danger TEXT follows --danger-fg here (5.34:1 on the darkest light paper).
+     The paper / e-ink variants re-pin --danger-fg for their own inks, so this
+     alias resolves per variant with no rule of its own. */
+  --danger-text: var(--danger-fg);
   /* The dark-theme shadow alphas render as heavy grey blobs on a light page —
      soften the tiers (borders already carry most of the separation). */
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -572,6 +584,24 @@
   --chat-user-bg: #eaf2fb; --chat-user-border: #9cc0e8;
 }
 
+/* Text on SOLID --danger fills, light themes: the Stop button, the
+   notification badge and the danger confirm button painted the light
+   --danger-fg (a dark red) on the red fill — 1.91:1 in every theme that
+   inherits the light default. In light scope the text is white: 3.35:1
+   where the fill is the base mid-tone (under 4.5 — the fill cannot be
+   darkened, it is also dots and bars), 5.4–21:1 on the paper / e-ink
+   variants. White, not var(--bg): every inheriting light theme has an
+   off-white or cream page background, so white reads at least as well
+   (the background gave 2.79–3.35:1), and the label no longer follows a
+   user-chosen custom background — a mid-grey one dropped it to ≈1.2:1.
+   This rule sits in tokens.css — not beside the base rules in the legacy
+   shards, which load later — and ABOVE the paper / e-ink keeps below,
+   which keep winning by source order at equal specificity (they pin those
+   variants' fill text explicitly). Dark themes never match. */
+:root.theme-light-scoped .send-btn.stop,
+:root.theme-light-scoped .notif-badge,
+:root.theme-light-scoped .dialog.confirm.danger .confirm-go { color: #ffffff; }
+
 /* Monochrome danger SEMANTICS (device-feedback round 2, mirrors the S4 diff
    treatment above): red-tinted destructive affordances lost both visibility
    and meaning on the monochrome panel — the operator cannot see Archive /
@@ -606,10 +636,6 @@
 :root.theme-paper-color .send-btn.stop,
 :root.theme-paper-color .notif-badge,
 :root.theme-paper-color .dialog.confirm.danger .confirm-go { color: #ffffff; }
-/* .ocu-err paints var(--danger) text (not --danger-fg); under Paper Colour
-   the raw rust computes <4.5:1 on the dialog surface — route it through the
-   variant's flat-text token. (Paper's ink already passes; no rule needed.) */
-:root.theme-paper-color .ocu-err { color: var(--danger-fg); }
 /* Session-menu destructive entry (Archive… — tap archives, hold deletes):
    inverted solid row, maximum separation from the flat neutral items. */
 :root.theme-eink .ctxm-item.danger { background: #000000; color: #ffffff; }

@@ -118,7 +118,7 @@
 .ruleError {
   grid-column: 1 / -1;
   font-size: 11px;
-  color: var(--danger, var(--fg-dim));
+  color: var(--danger-text, var(--fg-dim));
   padding: 2px 2px 4px;
 }
 
