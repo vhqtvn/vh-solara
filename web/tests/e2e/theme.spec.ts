@@ -27,8 +27,9 @@ test("every semantic theme variable is defined (no referenced-but-undefined vars
   const VARS = [
     "--bg-input", "--bg-elev", "--fg-strong",
     "--accent-fg", "--danger-fg", "--danger", "--warn", "--ok", "--sel", "--info",
-    // Status TEXT tokens (the readable-on-light siblings of the mid-tones).
-    "--ok-fg", "--warn-fg", "--info-fg",
+    // Status TEXT tokens (the readable-on-light siblings of the mid-tones);
+    // --danger-text is the danger text one (--danger-fg is the on-fill colour).
+    "--ok-fg", "--warn-fg", "--info-fg", "--danger-text",
   ];
   const missing = await page.evaluate((vars: string[]) => {
     const cs = getComputedStyle(document.documentElement);
@@ -235,13 +236,15 @@ const CUSTOM_LIGHT_FIELDS: Record<string, string> = {
 };
 const CUSTOM_LIGHT_MODE = "Light mode (syntax + diff colors)";
 
-async function useCustomLightTheme(page: Page, dialog: Locator) {
+// `overrides` replaces whole fields by label — the mid-grey probe in the
+// fill-text test swaps Background.
+async function useCustomLightTheme(page: Page, dialog: Locator, overrides: Record<string, string> = {}) {
   await pickTheme(page, dialog, { id: CUSTOM.id, name: CUSTOM.name });
   // Exact-text match: "Text" must not also hit "Dim text", "Accent" not "Accent 2".
   const field = (label: string) =>
     dialog.locator("label").filter({ has: page.getByText(label, { exact: true }) });
   await expect(field(CUSTOM_LIGHT_MODE)).toBeVisible();
-  for (const [label, hex] of Object.entries(CUSTOM_LIGHT_FIELDS)) {
+  for (const [label, hex] of Object.entries({ ...CUSTOM_LIGHT_FIELDS, ...overrides })) {
     await field(label).locator("input[type=color]").fill(hex);
   }
   await field(CUSTOM_LIGHT_MODE).locator("input[type=checkbox]").check();
@@ -451,8 +454,10 @@ test("--code-surface resolves to a light surface in every light theme, custom li
 
 // The status TEXT tokens — the readable siblings of the mid-tones (--ok,
 // --warn, --info, --danger are dots, badges, fills and borders; text uses the
-// -fg forms, as --danger-fg already did).
-const STATUS_TEXT_TOKENS = ["--ok-fg", "--warn-fg", "--info-fg", "--danger-fg"];
+// -fg forms, as --danger-fg already did). --danger-text is the danger TEXT
+// token: it follows --danger-fg in light scope and aliases --danger in dark
+// themes, where --danger-fg is the pink that sits ON danger fills.
+const STATUS_TEXT_TOKENS = ["--ok-fg", "--warn-fg", "--info-fg", "--danger-fg", "--danger-text"];
 
 // WCAG 2.x contrast ratio of a real element's text against the background it
 // actually paints on: its own background, else the nearest ancestor's (first
@@ -670,10 +675,11 @@ test("dark themes keep their mid-tone status text on --code-surface (the status 
     await pickTheme(page, dialog, { id, name: theme.name });
     expect(await htmlClasses(page), `${theme.name}: no light marker`).not.toContain("theme-light-scoped");
 
-    // Tokens: the text forms ARE the mid-tones in a dark theme.
-    const mid = await resolveTokens(page, ["--ok", "--warn", "--info"]);
-    const text = await resolveTokens(page, ["--ok-fg", "--warn-fg", "--info-fg"]);
-    expect.soft([text["--ok-fg"], text["--warn-fg"], text["--info-fg"]], `${theme.name}: status text tokens`).toEqual(Object.values(mid));
+    // Tokens: the text forms ARE the mid-tones in a dark theme (--danger-text
+    // included: danger text is the mid-tone, not the on-fill pink).
+    const mid = await resolveTokens(page, ["--ok", "--warn", "--info", "--danger"]);
+    const text = await resolveTokens(page, ["--ok-fg", "--warn-fg", "--info-fg", "--danger-text"]);
+    expect.soft([text["--ok-fg"], text["--warn-fg"], text["--info-fg"], text["--danger-text"]], `${theme.name}: status text tokens`).toEqual(Object.values(mid));
 
     // Consumer: both result states keep the mid-tone, on --code-surface.
     const [okMid, dangerMid] = [await probeTextColor(page, "--ok"), await probeTextColor(page, "--danger")];
@@ -683,6 +689,257 @@ test("dark themes keep their mid-tone status text on --code-surface (the status 
     expect.soft(restart.ok.color, `${theme.name}: .ocu-restart-result (ok) keeps the --ok mid-tone`).toBe(okMid);
     expect.soft(restart.err.color, `${theme.name}: .ocu-restart-result (err) keeps the --danger mid-tone`).toBe(dangerMid);
 
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
+});
+
+// ---------------------------------------------------------------------------
+// Status-coloured text — real consumers, and text on SOLID danger fills — in
+// every light theme.
+// ---------------------------------------------------------------------------
+
+// Mount a SYNTHETIC probe carrying the EXACT production class names, either
+// inside a real host (`inside`) or beside it in the same parent, measure it,
+// and remove it again.
+async function withSynthetic<T>(
+  page: Page,
+  host: { sel: string; inside: boolean },
+  html: string,
+  measure: () => Promise<T>,
+): Promise<T> {
+  await page.evaluate(
+    ({ host, html }) => {
+      const anchor = document.querySelector(host.sel);
+      if (!anchor) throw new Error(`withSynthetic: no element matches ${host.sel}`);
+      const parent = host.inside ? anchor : anchor.parentElement;
+      if (!parent) throw new Error(`withSynthetic: ${host.sel} has no parent`);
+      const tpl = document.createElement("template");
+      tpl.innerHTML = html.trim();
+      const el = tpl.content.firstElementChild;
+      if (!el) throw new Error(`withSynthetic: empty probe markup`);
+      el.setAttribute("data-vh-probe", "1");
+      parent.appendChild(el);
+    },
+    { host, html },
+  );
+  try {
+    return await measure();
+  } finally {
+    await page.evaluate(() => document.querySelectorAll("[data-vh-probe]").forEach((el) => el.remove()));
+  }
+}
+
+type Contrast = Awaited<ReturnType<typeof textContrast>>;
+
+// Wait until no finite CSS transition or animation is running. A theme switch
+// restyles in place; a colour read mid-transition would be measured wrong.
+// Infinite animations (spinners, caret blinks) never settle and are ignored,
+// and the wait is bounded so a stuck animation cannot hang the test.
+async function settleStyles(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let frames = 0;
+        const tick = () => {
+          const busy = document
+            .getAnimations()
+            .some((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+          if (!busy || ++frames > 240) resolve();
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+  );
+}
+
+// The three text-on-SOLID-danger-fill consumers, measured in the current theme
+// in the chat view (a Demo session selected). Two of them need a state the
+// fixture never shows — the Stop button a streaming session, the badge an
+// unread notification — so they are SYNTHETIC elements (withSynthetic above)
+// mounted in their real parents, the composer's send cluster and the bell
+// button, so the production cascade applies to them. The danger confirm button
+// is REAL: the irreversible Delete confirm (.dialog.confirm.danger) is opened
+// by holding the Archive… item past the 450ms hold threshold and CANCELLED —
+// never confirmed: a real delete would mutate the shared fixture backend for
+// every downstream spec. `dialog` is the open Settings dialog, closed here
+// first because the menu needs every other dialog closed.
+async function fillTextContrasts(page: Page, dialog: Locator) {
+  const probe = () => textContrast(page, "[data-vh-probe]");
+  const fills: [string, Contrast][] = [
+    [
+      "Stop button (.send-btn.stop)",
+      await withSynthetic(page, { sel: ".send-btn", inside: false }, '<button type="button" class="send-btn stop">probe</button>', probe),
+    ],
+    ["notification badge (.notif-badge)", await withSynthetic(page, { sel: ".notif-bell", inside: true }, '<span class="notif-badge">3</span>', probe)],
+  ];
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.locator(".main-title.has-menu").click({ button: "right" });
+  const menu = page.locator(".ctxm-menu");
+  await expect(menu).toBeVisible();
+  // A 500ms delay between pointerdown and the click is past HOLD_THRESHOLD_MS
+  // (450ms), so the item opens the Delete confirm instead of Archive's (the
+  // session-archive-hold.spec.ts gesture).
+  await menu.getByText("Archive…").click({ delay: 500 });
+  const confirm = page.getByRole("dialog", { name: "Confirm delete" });
+  await expect(confirm).toBeVisible();
+  fills.push(["danger confirm button (.confirm-go)", await textContrast(page, ".dialog.confirm.danger .confirm-go")]);
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  return fills;
+}
+
+// Light themes that declare no --danger of their own inherit the base
+// mid-tone, and white text on it measures under 4.5 — 3.35:1, the same in
+// every inheriting catalog theme and in the custom theme whatever their page
+// background is (the earlier var(--bg) text read 2.79–3.35:1 across the
+// off-white and cream backgrounds, and ≈1.2:1 on a mid-grey custom
+// background). The fill cannot be darkened (it is also dots and bars with
+// light text), so these themes get a tripwire floor just under the measured
+// value instead of 4.5; every theme with a --danger of its own (paper,
+// e-ink, their colour variants) clears 4.5 on its own fill.
+const FILL_TEXT_INHERITED_FLOOR = 3.3;
+const ON_FILL_WHITE = "rgb(255, 255, 255)";
+
+// One light theme declares a status TEXT token as an alias of its own status
+// mid-tone BY DESIGN: Paper pins --ok-fg to its --ok (#6b6b6b). On the --bg-2
+// surface the Changes view paints it on, that measures 4.38:1 — just under
+// 4.5, and IDENTICAL before and after the text-token migration (Paper never
+// carried the base mid-tone). That is a theme-token decision, not a consumer
+// defect, so exactly this (theme, consumer) pair gets a tripwire at the
+// measured value instead of the 4.5 floor; every other consumer in every
+// other light theme — E Ink Color's aliased --warn-fg included, which reads
+// ≥ 4.5:1 on the Usage surface — must clear 4.5.
+const TEXT_TOKEN_TRIPWIRE: Record<string, Record<string, number>> = {
+  paper: { ".gitfile-counts .adds": 4.3 },
+};
+
+test("status text carries its text token in every light theme, custom light included (≥ 4.5:1 outside one documented theme token) — white text on solid danger fills", async ({ page }) => {
+  // The bug: status-coloured text used the status MID-TONES (--ok / --warn /
+  // --danger), ≈1.6–3.4:1 on light surfaces; and text on solid danger fills
+  // (the Stop button, the notification badge, the danger confirm button)
+  // carried the light --danger-fg, a dark red on the red fill (1.91:1).
+  //
+  // Guarded, on REAL consumers after a REAL picker click:
+  //   +N / −N git counts (Changes) and the quota pace labels (Usage) paint
+  //     with their status text token (--ok-fg / --warn-fg / --danger-text) in
+  //     every light theme and in the representative custom light theme, and
+  //     read ≥ 4.5:1 — save the one theme-token tripwire above;
+  //   text on solid danger fills is white in every light theme, and reads
+  //     ≥ 4.5:1 wherever the theme declares its own --danger, else ≥ the
+  //     tripwire floor above.
+  //
+  // 16 themes × (a Settings pick, the Delete-confirm gesture, two view
+  // switches and a reload back to the chat) on the serial shared backend:
+  // budget the whole matrix.
+  test.setTimeout(300_000);
+
+  // The chat view with the Settings dialog open on top of it — the chat stays
+  // mounted behind the dialog, so the Stop button's real parent is there.
+  const openChatAndSettings = async () => {
+    await page.goto(projectUrl("/"));
+    await page.getByRole("button", { name: /Demo session/ }).click();
+    await expect(page.locator(".send-btn").first()).toBeAttached();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  };
+  await openChatAndSettings();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+
+  // Soft assertions: one run reports EVERY offending theme, not just the first.
+  for (const theme of LIGHT_MATRIX) {
+    await useMatrixTheme(page, dialog, theme);
+    await settleStyles(page);
+
+    // (1) Text on solid danger fills: white in every light theme. A theme
+    // that inherits the base --danger (the custom theme included) measures
+    // white on that mid-tone — the same value whatever its page background
+    // is; a theme with a --danger of its own clears 4.5 on its own fill.
+    const ownDanger = (await declaredToken(page, theme.id, "--danger")) !== "";
+    for (const [label, c] of await fillTextContrasts(page, dialog)) {
+      expect.soft(c.color, `${theme.name}: ${label} text colour`).toBe(ON_FILL_WHITE);
+      expect.soft(c.ratio, `${theme.name}: ${label} contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(ownDanger ? 4.5 : FILL_TEXT_INHERITED_FLOOR);
+    }
+
+    // (2) Real status-text consumers: each one paints with its text token
+    // (the structural half — this is what a revert to the mid-tone breaks)
+    // and reads at or above the floor for that token in that theme.
+    await page.getByRole("button", { name: "Changes", exact: true }).click();
+    await expect(page.locator(".gitfile-counts .adds").first()).toBeAttached();
+    const texts: [string, string, string, Contrast][] = [
+      [".gitfile-counts .adds", "+N git count (.gitfile-counts .adds)", "--ok-fg", await textContrast(page, ".gitfile-counts .adds")],
+      [".gitfile-counts .dels", "−N git count (.gitfile-counts .dels)", "--danger-text", await textContrast(page, ".gitfile-counts .dels")],
+    ];
+    await page.getByRole("button", { name: "Usage", exact: true }).click();
+    await expect(page.locator(".quota-pace.warn").first()).toBeAttached();
+    texts.push(
+      [".quota-pace.ok", "quota pace ok (.quota-pace.ok)", "--ok-fg", await textContrast(page, ".quota-pace.ok")],
+      [".quota-pace.warn", "quota pace warn (.quota-pace.warn)", "--warn-fg", await textContrast(page, ".quota-pace.warn")],
+    );
+    for (const [sel, label, token, c] of texts) {
+      const tokenColor = await probeTextColor(page, token);
+      expect.soft(c.color, `${theme.name}: ${label} paints with its text token ${token}`).toBe(tokenColor);
+      const floor = TEXT_TOKEN_TRIPWIRE[theme.id]?.[sel] ?? 4.5;
+      expect.soft(c.ratio, `${theme.name}: ${label} contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(floor);
+    }
+
+    await openChatAndSettings();
+  }
+
+  // Back to dark: the fill text is the on-fill pink again.
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
+  await settleStyles(page);
+  const dangerFg = await probeTextColor(page, "--danger-fg");
+  expect((await fillTextContrasts(page, dialog)).map(([, c]) => c.color)).toEqual([dangerFg, dangerFg, dangerFg]);
+});
+
+test("custom light with a mid-grey background keeps white labels on the solid danger fills (fill text never follows the page background)", async ({ page }) => {
+  // The regression: the light fill-text rule used to paint var(--bg) on the
+  // solid danger fills. A custom theme follows the user's colours, so a
+  // mid-grey page background dragged the Stop / badge / confirm labels onto
+  // the fill's own luminance — ≈1.2:1 on #999999, unreadable. The label is
+  // a fixed white now; only the page around it follows the custom colour.
+  test.setTimeout(120_000);
+  await page.goto(projectUrl("/"));
+  await page.getByRole("button", { name: /Demo session/ }).click();
+  await expect(page.locator(".send-btn").first()).toBeAttached();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  await useCustomLightTheme(page, dialog, { Background: "#999999" });
+  await settleStyles(page);
+  // The page really is mid-grey, in light scope.
+  await expect(page.locator("html")).toHaveClass(/theme-light-scoped/);
+  expect(await probeTextColor(page, "--bg")).toBe("rgb(153, 153, 153)");
+  for (const [label, c] of await fillTextContrasts(page, dialog)) {
+    expect.soft(c.color, `custom light on #999999: ${label} text colour`).toBe(ON_FILL_WHITE);
+    expect.soft(c.ratio, `custom light on #999999: ${label} contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(FILL_TEXT_INHERITED_FLOOR);
+  }
+});
+
+test("dark themes keep --danger-fg text on the solid danger fills (the light fill-text rule changes light themes only)", async ({ page }) => {
+  // The counterpart of the light matrix above: dark themes never carry the
+  // light marker, so the Stop button, the notification badge and the danger
+  // confirm button keep the exact --danger-fg text they painted before.
+  test.setTimeout(120_000);
+  await page.goto(projectUrl("/"));
+  await page.getByRole("button", { name: /Demo session/ }).click();
+  await expect(page.locator(".send-btn").first()).toBeAttached();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+
+  for (const id of DARK_REPRESENTATIVE) {
+    const theme = THEMES.find((t) => t.id === id)!;
+    await pickTheme(page, dialog, { id, name: theme.name });
+    await settleStyles(page);
+    const dangerFg = await probeTextColor(page, "--danger-fg");
+    for (const [label, c] of await fillTextContrasts(page, dialog)) {
+      expect.soft(c.color, `${theme.name}: ${label} keeps --danger-fg`).toBe(dangerFg);
+    }
     await page.getByRole("button", { name: "Settings" }).click();
     await expect(dialog).toBeVisible();
   }
