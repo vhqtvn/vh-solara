@@ -22,7 +22,8 @@
 //     chrome (head row of a multi-row run; MessageRow).
 // Step chip wording comes ONLY from assistantRun.stepChipLabel: run-wide step
 // numbering, explicit token buckets, and the ROW elapsed rendered once on the
-// row's last step marker.
+// row's last step marker. The elapsed tail's tooltip comes ONLY from
+// assistantRun.elapsedTailTitle (ARG-15).
 //
 // ChatView renders MessageParts INSIDE its outer <For> (one per message row);
 // this extraction does not change that — the `.msg[data-mid]` wrapper, gestures,
@@ -33,7 +34,7 @@ import Spinner from "../Spinner";
 import { messageError } from "./messageMeta";
 import {
   activityCount,
-  countStepStarts,
+  elapsedTailTitle,
   indexSteps,
   isMultiRow,
   isStepPart,
@@ -43,6 +44,7 @@ import {
   stepChipLabel,
   type RunView,
   type StepLabelContext,
+  type StepTail,
 } from "./assistantRun";
 
 export type RenderItem = { kind: "part"; part: any; key: string } | { kind: "activity"; parts: any[]; key: string };
@@ -155,21 +157,34 @@ export function MessageParts(props: {
     !settled() && props.isLastMessage() ? props.m.partOrder[props.m.partOrder.length - 1] : null;
   // Step chip wording for THIS row (assistantRun.stepChipLabel is the only
   // source — hazard H4): run-wide numbering from the run's earlier rows, and
-  // the ROW elapsed (info.time.created → completed) rendered exactly once, on
-  // the row's LAST step marker. A row without any step marker carries no
-  // elapsed chip — the header keeps its own time/cost metrics.
+  // the ROW elapsed (info.time.created → completed — visible `elapsed X`, or
+  // `running` in flight) rendered exactly once, on the row's LAST step marker,
+  // in the same visible wording for every row shape. A row without any step
+  // marker carries no elapsed chip — the header keeps its own time/cost metrics.
   const stepLabelFor = createMemo(() => {
     const m = props.m;
     const base = run().stepBase;
     const idx = indexSteps(m, base);
     const carrier = lastStepPartId(m);
-    const round = countStepStarts(m) > 1;
     const tail = carrier === null ? null : rowElapsedTail(m.info, settled());
     return (part: any): string => {
-      const ctx: StepLabelContext = { index: idx.get(part.id), round };
+      const ctx: StepLabelContext = { index: idx.get(part.id) };
       if (carrier !== null && part.id === carrier) ctx.elapsed = tail;
       return stepChipLabel(part, ctx);
     };
+  });
+  // The TOOLTIP of that elapsed tail (ARG-15, operator decision D1): the scope
+  // word rides ONLY here, never in the visible text — `message elapsed` when
+  // settled, `message running` in flight — and only on the row's elapsed
+  // carrier. It reads the same carrier/tail facts as `stepLabelFor`, so the
+  // two never disagree about which marker carries the tail; the marker renders
+  // the pair as `data-tip` on the tail's own span (Part.tsx) — the app's own
+  // tooltip bubble (web/src/components/Tooltip.tsx), never a native `title`.
+  const stepTailFor = createMemo(() => {
+    const carrier = lastStepPartId(props.m);
+    const tail = carrier === null ? null : rowElapsedTail(props.m.info, settled());
+    return (part: any): StepTail | undefined =>
+      tail && carrier !== null && part.id === carrier ? { text: tail, title: elapsedTailTitle(tail) } : undefined;
   });
   // The row's first activity group hosts the run's in-flow control (single-row
   // runs); every later group is headless under the same control.
@@ -233,6 +248,7 @@ export function MessageParts(props: {
               showHead={!hoisted() && it.key === firstActivityKey()}
               count={headCount()}
               stepLabel={stepLabelFor()}
+              stepTail={stepTailFor()}
             />
           ) : (
             <PartView
@@ -240,6 +256,7 @@ export function MessageParts(props: {
               settled={settled()}
               tail={it.part.id === tailId()}
               stepLabel={isStepPart(it.part) ? stepLabelFor()(it.part) : undefined}
+              stepTail={isStepPart(it.part) ? stepTailFor()(it.part) : undefined}
             />
           )
         }

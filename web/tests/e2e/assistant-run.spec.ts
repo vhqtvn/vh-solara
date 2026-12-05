@@ -10,6 +10,12 @@ import { projectUrl } from "./util";
 // Chromium driven by Playwright against the real SPA served by the fixtureserver
 // over real SSE (trusted click / tap input through the real event model).
 //
+// The elapsed tail of a Step chip carries the app's own tooltip (`data-tip`,
+// invariant ARG-15): only a real pointer can show that a hover on the tail
+// reaches the app's delegated tooltip handler and the bubble appears — jsdom
+// has no hover, and a touch context cannot show it. That proof is the real
+// `hover()` in expectTailTipOnHover, in the default desktop context only.
+//
 // Fixture: pkg/fixtures/opencode.go session "rungrp" — ONE logical assistant
 // turn that OpenCode split into TWO assistant rows:
 //
@@ -108,6 +114,90 @@ async function expectChipReadable(chip: Locator) {
   expect(overflow, "step chip label is clipped").toBeLessThanOrEqual(1);
 }
 
+/** The elapsed tail of a Step chip — the carrier's OWN span inside the label,
+ *  the only wrapped part of a chip (ARG-15, operator decision D1: the visible
+ *  text is unchanged and the scope word is the tail's TOOLTIP). The span
+ *  carries no class by design, so it is located structurally: the label's
+ *  only child element. A marker without a tail has no such span. */
+const stepTail = (chip: Locator) => chip.locator('[class*="part-marker-label"] > span');
+
+/** ARG-15 in a real browser — the STRUCTURE: the chip's visible text is
+ *  exactly `text`, its one tail span shows `tail` and carries the tooltip on
+ *  the app's own carrier (`data-tip` = `tip`), its native `title` is present
+ *  and EMPTY (the parent-title block: without it the marker's own tooltip
+ *  would show over the app's bubble when the tail is hovered), and the
+ *  marker's own `title` is still the WHOLE label (INV-7). Whether a browser
+ *  really suppresses its native tooltip is browser UI, not observable here. */
+async function expectTailTooltip(chip: Locator, text: string, tail: string, tip: string) {
+  await expect(chip).toHaveText(text);
+  await expect(chip).toHaveAttribute("title", text);
+  await expect(stepTail(chip)).toHaveCount(1);
+  await expect(stepTail(chip)).toHaveText(tail);
+  await expect(stepTail(chip)).toHaveAttribute("data-tip", tip);
+  await expect(stepTail(chip)).toHaveAttribute("title", "");
+}
+
+/** The app's own tooltip bubble (web/src/components/Tooltip.tsx): ONE
+ *  `.tooltip` element mounted at the app root, present in the DOM only while
+ *  a tip is shown. The real selector the sibling specs use (tooltip.spec.ts,
+ *  features2.spec.ts, zoom-placement.spec.ts) — no test hook. */
+const tipBubble = (page: Page) => page.locator(".tooltip");
+
+/** ARG-15's INTERACTION proof — DEFAULT DESKTOP CONTEXT ONLY. The unit tests
+ *  and expectTailTooltip pin the attributes; only a real pointer can show
+ *  that a hover on the elapsed tail actually reaches the app's delegated
+ *  tooltip handler and the bubble appears. jsdom has no hover, and the
+ *  390×844 touch context cannot show it either — the app's tooltip is
+ *  hover-gated by `(hover: hover) and (pointer: fine)` (web/src/tooltip.ts) —
+ *  so the mobile describe below carries no hover assertion. `locator.hover()`
+ *  is a real trusted pointer move through the browser's event model; nothing
+ *  is synthesized, and no test hook is involved.
+ *
+ *  The arm can legitimately come to nothing: the app's tooltip waits 450 ms
+ *  before it shows, and any scroll during that window cancels the pending arm
+ *  (Tooltip.tsx's document-level capture `scroll` listener) with nothing
+ *  re-arming while the pointer rests. So re-arm the way a reader would — off
+ *  to the tip-free composer, back onto the tail — at most four attempts, every
+ *  attempt a real pointer move (the bounded re-hover this suite adopted in
+ *  zoom-placement.spec.ts). A bubble that never appears is a FAILURE: the
+ *  final assertions run after the loop, so no retry can turn it into a pass. */
+async function expectTailTipOnHover(page: Page, chip: Locator, tip: string) {
+  const tail = stepTail(chip);
+  const bubble = tipBubble(page);
+  let armed = false;
+  for (let attempt = 0; attempt < 4 && !armed; attempt++) {
+    await tail.hover();
+    armed = await bubble.waitFor({ state: "visible", timeout: 1200 }).then(
+      () => true,
+      () => false,
+    );
+    if (!armed) {
+      await page.getByPlaceholder(/Message/).hover();
+      await page.waitForTimeout(120);
+    }
+  }
+  await expect(bubble).toBeVisible({ timeout: 5000 });
+  await expect(bubble).toHaveText(tip);
+  // The bubble is anchored at THIS tail — the app centres it on the anchor,
+  // 6 px below it, or flipped above when it would not fit (placeTooltip) — so
+  // it is the hovered tail's tip, not another carrier's (every carrier of the
+  // session says the same thing). Same centre tolerance as tooltip.spec.ts.
+  const tailBox = await tail.boundingBox();
+  const tipBox = await bubble.boundingBox();
+  expect(tailBox, "the hovered tail is laid out").not.toBeNull();
+  expect(tipBox, "the tooltip bubble is laid out").not.toBeNull();
+  const tailCentre = tailBox!.x + tailBox!.width / 2;
+  const tipCentre = tipBox!.x + tipBox!.width / 2;
+  expect(Math.abs(tipCentre - tailCentre), "bubble centred on the hovered tail").toBeLessThanOrEqual(2);
+  const gapBelow = tipBox!.y - (tailBox!.y + tailBox!.height);
+  const gapAbove = tailBox!.y - (tipBox!.y + tipBox!.height);
+  const gap = Math.min(Math.abs(gapBelow - 6), Math.abs(gapAbove - 6));
+  expect(gap, "bubble sits 6 px off the tail (below it, or flipped above)").toBeLessThanOrEqual(2);
+  // Pointer-out unmounts the bubble: it was the hover that showed it.
+  await page.getByPlaceholder(/Message/).hover();
+  await expect(bubble).toHaveCount(0);
+}
+
 async function expectOneBlock(page: Page) {
   const { a1, a2, control } = await openRunSession(page);
   // Every row keeps its own identity and stays a direct .chat-content child.
@@ -135,15 +225,28 @@ test("one Assistant block with ONE shared control for the two same-parentID rows
   // The control's badge counts activity rows across the WHOLE run
   // (2 thinking + 2 tools); the Step chips are bookkeeping markers.
   await expect(control).toHaveText("Activity4");
-  // Step chips: explicit token buckets + the ROW elapsed, never a sum/total —
-  // and fully readable (no ellipsis hiding the trailing buckets).
+  // Step chips: explicit token buckets + the ROW elapsed — visible `elapsed X`
+  // (ONE wording for every row shape), never a sum/total — and fully readable
+  // (no ellipsis hiding the trailing buckets). The scope word is the tail's
+  // TOOLTIP on the app's own carrier (`data-tip`), never the text (ARG-15,
+  // operator decision D1).
   await expect(stepChip(a1, "step-start")).toHaveText("Step 1");
-  await expect(stepChip(a1, "step-finish")).toHaveText(
+  // The non-carrier (the row's step-start) has no tail span.
+  await expect(stepTail(stepChip(a1, "step-start"))).toHaveCount(0);
+  await expectTailTooltip(
+    stepChip(a1, "step-finish"),
     "Step 1 · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s",
+    "elapsed 5s",
+    "message elapsed",
   );
   await expectChipReadable(stepChip(a1, "step-finish"));
   await expect(stepChip(a2, "step-start")).toHaveText("Step 2");
-  await expect(stepChip(a2, "step-finish")).toHaveText("Step 2 · in 900 · out 120 · cache read 1.0k · elapsed 1s");
+  await expectTailTooltip(
+    stepChip(a2, "step-finish"),
+    "Step 2 · in 900 · out 120 · cache read 1.0k · elapsed 1s",
+    "elapsed 1s",
+    "message elapsed",
+  );
   await expectChipReadable(stepChip(a2, "step-finish"));
   const runText = (await page.locator(RUN_ROWS).allTextContents()).join(" ");
   for (const banned of ["951,260", "949,630", "3,040", "2,020"]) expect(runText).not.toContain(banned);
@@ -155,7 +258,12 @@ test("one Assistant block with ONE shared control for the two same-parentID rows
   await expect(a3).toHaveAttribute("data-run-pos", "head");
   await expect(a3.locator(".msg-role")).toHaveText("Assistant");
   await expect(a3.locator("[data-activity]")).toHaveCount(0);
-  await expect(stepChip(a3, "step-finish")).toHaveText("Step 1 · in 2.1k · out 64 · reasoning 12 · cache write 8.2k · elapsed 1s");
+  await expectTailTooltip(
+    stepChip(a3, "step-finish"),
+    "Step 1 · in 2.1k · out 64 · reasoning 12 · cache write 8.2k · elapsed 1s",
+    "elapsed 1s",
+    "message elapsed",
+  );
   await expectChipReadable(stepChip(a3, "step-finish"));
   // Both rows' activity is laid out under the single control.
   const openH1 = await rowsHeight(a1.locator("[data-activity]"));
@@ -166,6 +274,11 @@ test("one Assistant block with ONE shared control for the two same-parentID rows
   await settleRows(a1.locator("[data-activity]"), true);
   await settleRows(a2.locator("[data-activity]"), true);
   await page.screenshot({ path: testInfo.outputPath("run-expanded.png"), fullPage: false });
+  // ARG-15's interaction proof, last so the pointer leaves the earlier
+  // assertions and receipt frames untouched: a real pointer resting on the
+  // elapsed tail shows the app's own tooltip (default desktop context — the
+  // mobile describe has no hover assertion; see expectTailTipOnHover).
+  await expectTailTipOnHover(page, stepChip(a1, "step-finish"), "message elapsed");
 });
 
 test("the single control collapses and expands BOTH rows' activity (real click)", async ({ page }, testInfo) => {

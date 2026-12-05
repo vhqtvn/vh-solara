@@ -14,7 +14,7 @@ import Icon from "./Icon";
 import { ToolPart } from "./ToolPart";
 import MermaidViewer from "./MermaidViewer";
 import { EinkSurfacePaging } from "./EinkSurfacePaging";
-import { isStepPart, stepChipLabel } from "./chat/assistantRun";
+import { isStepPart, stepChipLabel, type StepTail } from "./chat/assistantRun";
 import styles from "./Part.module.css";
 
 // Per-part expand state, keyed by part id and held OUTSIDE the components.
@@ -395,7 +395,36 @@ function ReasoningPart(props: { part: Part; settled: boolean; tail?: boolean }) 
 // chips use it: their explicit token buckets + row elapsed must stay readable
 // to the end (the generic 40ch ellipsis hid the trailing elapsed / cache
 // buckets in a real browser).
-function PartMarker(props: { kind: string; icon: string; label: string; wrap?: boolean }) {
+//
+// `tail` (optional): the elapsed tail and its tooltip (assistantRun.StepTail),
+// ONLY on the row's elapsed carrier. The marker then renders the tail as its
+// OWN inline span inside the label — the only wrapped part of the chip — and
+// that span carries the tooltip on the app's own tooltip carrier (invariant
+// ARG-15, operator decision D1): `data-tip`, read by the single DOM bubble of
+// web/src/components/Tooltip.tsx — the app avoids the native `title`, which
+// some window managers spawn a window for. The visible text stays exactly the
+// label (`elapsed X` | `running`), and the hover text alone names the scope
+// (`message elapsed` | `message running`). The span's own native `title` is
+// present and EMPTY on purpose — the parent-title block: an element with no
+// `title` of its own shows the nearest ancestor's, so without the block the
+// marker's full-label tooltip would appear over the app's bubble whenever the
+// tail is hovered. The span has no class and no CSS, so the label's line
+// breaks are those of the plain text. The marker's own `title` stays the full
+// label (INV-7).
+//
+// The split is keyed on the tail TEXT at the END of the label. The label is
+// always `<head> · <tail>` (assistantRun.withElapsed); a label that does not
+// end with the tail — never produced, but two reactive inputs could disagree
+// for one update — degrades to the plain label, never to a duplicated or
+// truncated one. It is evaluated inside the JSX, so it follows the label: an
+// in-flight `running` tail becomes `elapsed X` on settle without remounting
+// the marker.
+function splitTail(label: string, tail: StepTail | undefined): { head: string; tail: StepTail } | null {
+  if (!tail || !tail.text || !label.endsWith(tail.text)) return null;
+  return { head: label.slice(0, label.length - tail.text.length), tail };
+}
+
+function PartMarker(props: { kind: string; icon: string; label: string; wrap?: boolean; tail?: StepTail }) {
   return (
     <div
       class={styles["part-marker"]}
@@ -404,7 +433,16 @@ function PartMarker(props: { kind: string; icon: string; label: string; wrap?: b
       title={props.label}
     >
       <span class={styles["part-marker-ico"]}><Icon name={props.icon} size={11} /></span>
-      <span class={styles["part-marker-label"]}>{props.label}</span>
+      <span class={styles["part-marker-label"]}>
+        <Show when={splitTail(props.label, props.tail)} fallback={props.label}>
+          {(s) => (
+            <>
+              {s().head}
+              <span data-tip={s().tail.title} title="">{s().tail.text}</span>
+            </>
+          )}
+        </Show>
+      </span>
     </div>
   );
 }
@@ -414,7 +452,19 @@ function PartMarker(props: { kind: string; icon: string; label: string; wrap?: b
 // stepChipLabel: run-wide step number, explicit token buckets, the ROW elapsed
 // on the row's last marker). A bare PartView (no row context) falls back to the
 // helper's degraded form — buckets only, no number, no elapsed.
-export default function PartView(props: { part: Part; settled?: boolean; tail?: boolean; stepLabel?: string }) {
+// `stepTail` (optional): that ROW elapsed and its tooltip (assistantRun.
+// StepTail), ONLY on the row's elapsed carrier — forwarded to both step
+// markers, because the carrier can be a step-start (an unpaired start in an
+// in-flight row), not only a step-finish. Named `stepTail`, not `tail`: `tail`
+// is the streaming-caret flag above. A bare PartView passes none and renders
+// as before.
+export default function PartView(props: {
+  part: Part;
+  settled?: boolean;
+  tail?: boolean;
+  stepLabel?: string;
+  stepTail?: StepTail;
+}) {
   const p = () => props.part;
   // A part is settled (worth the full markdown render) when the part itself has
   // ended, or when the owning message is settled — user messages never stream,
@@ -454,10 +504,10 @@ export default function PartView(props: { part: Part; settled?: boolean; tail?: 
           catch-all below renders it as a labeled marker rather than
           vanishing. */}
       <Match when={p().type === "step-start"}>
-        <PartMarker kind="step-start" icon="layers" wrap label={props.stepLabel ?? stepChipLabel(p())} />
+        <PartMarker kind="step-start" icon="layers" wrap label={props.stepLabel ?? stepChipLabel(p())} tail={props.stepTail} />
       </Match>
       <Match when={p().type === "step-finish"}>
-        <PartMarker kind="step-finish" icon="check" wrap label={props.stepLabel ?? stepChipLabel(p())} />
+        <PartMarker kind="step-finish" icon="check" wrap label={props.stepLabel ?? stepChipLabel(p())} tail={props.stepTail} />
       </Match>
       <Match when={p().type === "patch"}>
         <PartMarker kind="patch" icon="code" label={patchLabel()} />
@@ -528,6 +578,10 @@ export function ActivityGroup(props: {
   count: number;
   // Step chip wording per step member (assistantRun.stepChipLabel via the row).
   stepLabel: (part: Part) => string;
+  // The elapsed tail + tooltip (assistantRun.StepTail) per step member — the
+  // row's elapsed carrier ONLY; undefined everywhere else (ARG-15). Optional:
+  // a group without a row context passes none and renders as before.
+  stepTail?: (part: Part) => StepTail | undefined;
 }) {
   const [revealed, setRevealed] = createSignal(props.open);
   createEffect(() => {
@@ -551,7 +605,12 @@ export function ActivityGroup(props: {
                     <ToolPart part={p} tail={p.id === props.tailId} />
                   </Match>
                   <Match when={isStepPart(p)}>
-                    <PartView part={p} settled={props.settled} stepLabel={props.stepLabel(p)} />
+                    <PartView
+                      part={p}
+                      settled={props.settled}
+                      stepLabel={props.stepLabel(p)}
+                      stepTail={props.stepTail ? props.stepTail(p) : undefined}
+                    />
                   </Match>
                 </Switch>
               )}

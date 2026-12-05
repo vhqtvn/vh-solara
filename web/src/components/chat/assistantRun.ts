@@ -252,7 +252,14 @@ export function fmtElapsed(ms: number): string {
   return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-/** The elapsed tail for a row's LAST step marker.
+/** The elapsed tail for a row's LAST step marker — the VISIBLE text, one
+ *  wording for every row shape (ARG-6): `elapsed X` | `running`. The figure
+ *  is the message's (`info.time.created → info.time.completed`, one assistant
+ *  message = one row), never a single step's duration, so a row that holds
+ *  several step pairs reads exactly like a row with one (the former `round
+ *  elapsed` prefix is retired — operator decision D1, 2026-12-05). The scope
+ *  word lives in the tail's TOOLTIP, `elapsedTailTitle` below (ARG-15), not in
+ *  the visible text.
  *  - completed: `elapsed X` from info.time.created → info.time.completed;
  *  - no completion yet and NOT settled (the live tail): `running`;
  *  - no completion but settled (a mid-history orphan — presentation-settled by
@@ -273,15 +280,35 @@ export function rowElapsedTail(info: any, settled: boolean): string | null {
   return settled ? null : "running";
 }
 
+/** An elapsed tail and its tooltip as one value: `text` is what the chip
+ *  shows (the tail `rowElapsedTail` returned), `title` is the tail's tooltip —
+ *  what the app's own tooltip bubble says when the tail is hovered
+ *  (`PartMarker` writes it to the span's `data-tip`, never a native `title`;
+ *  the field keeps its name). */
+export interface StepTail {
+  text: string;
+  title: string;
+}
+
+/** The TOOLTIP of an elapsed tail — the one place the scope word lives
+ *  (operator decision D1, 2026-12-05; invariant ARG-15): the chip's visible
+ *  text stays `elapsed X` | `running`, and the hover text alone names the
+ *  scope — one assistant message (one row), never a single step:
+ *  `message elapsed` when the row is settled, `message running` in flight.
+ *  Never empty and never a copy of the visible text. It rides the app's own
+ *  tooltip (`data-tip`, web/src/components/Tooltip.tsx). */
+export function elapsedTailTitle(tail: string): string {
+  return tail === "running" ? "message running" : "message elapsed";
+}
+
 export interface StepLabelContext {
   /** Run-wide step number; omitted when unknown (degraded). */
   index?: number;
   /** Elapsed tail (`running` | `elapsed X`) — ONLY for the row's elapsed
-   *  carrier (its last step marker); omitted/null everywhere else. */
+   *  carrier (its last step marker); omitted/null everywhere else. The
+   *  context carries NO row-shape flag: the visible wording is the same for
+   *  a row with one or several step pairs (ARG-6). */
   elapsed?: string | null;
-  /** The row holds more than one step pair → word the elapsed "round …" so it
-   *  is never read as a per-step duration (obligation b). */
-  round?: boolean;
 }
 
 function pos(v: unknown): number {
@@ -305,7 +332,7 @@ function cacheBuckets(t: Record<string, unknown>): { read: number; write: number
 function withElapsed(head: string, ctx: StepLabelContext): string {
   const tail = ctx.elapsed;
   if (!tail) return head;
-  return `${head} · ${ctx.round ? "round " : ""}${tail}`;
+  return `${head} · ${tail}`;
 }
 
 /** The Step chip text — the ONLY source of Step chip wording (hazard H4).

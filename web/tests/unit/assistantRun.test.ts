@@ -15,9 +15,14 @@
 //   - D3: 0 / 1 / N step pairs; orphan step-finish keeps a (numberless) label.
 //   - D4: explicit buckets, cache labelled separately, NEVER `total`, no
 //     cross-step sums; nested AND flat cache shapes.
-//   - D5: elapsed = info.time.created → completed; live → running; no ticking.
-//   - obligation b/f: row-level elapsed wording; explicit degraded-input
-//     fallback; the label is always non-empty (INV-7).
+//   - D5: elapsed = info.time.created → completed (`elapsed X`); live →
+//     `running`; no ticking.
+//   - obligation b/f: row-level elapsed wording — ONE visible wording for
+//     every row shape (`elapsed X` | `running`; the `round` prefix is
+//     retired, operator decision D1); the scope word lives ONLY in the tail's
+//     tooltip (`elapsedTailTitle`: `message elapsed` | `message running`,
+//     ARG-15); explicit degraded-input fallback; the label is always
+//     non-empty (INV-7).
 
 import { describe, expect, it } from "vitest";
 import { fmtTok as fmtTokShared } from "../../src/usage";
@@ -25,6 +30,7 @@ import {
   activityCount,
   computeRuns,
   countStepStarts,
+  elapsedTailTitle,
   fmtElapsed,
   fmtTok,
   indexSteps,
@@ -605,20 +611,47 @@ describe("rowElapsedTail + elapsed wording (D5, obligation b)", () => {
     expect(rowElapsedTail(synthesized, true)).toBe(rowElapsedTail(upstream, true));
   });
 
-  it("the elapsed tail rides ONLY the row's last step marker and is worded 'round elapsed' when the row has >1 step pair", () => {
+  it("the elapsed tail rides ONLY the row's LAST step marker, with ONE visible wording for EVERY row shape — the 'round' prefix is retired (ARG-6, operator decision D1)", () => {
     const finish = (tokens: unknown) => ({ id: "f", type: "step-finish", tokens });
-    // single step pair → "elapsed"
-    expect(stepChipLabel(finish({ input: 10 }), { index: 1, elapsed: "elapsed 5s", round: false })).toBe("Step 1 · in 10 · elapsed 5s");
-    // the non-carrier markers carry no elapsed
+    // The carrier (the row's last step marker) in a row with ONE step pair.
+    expect(stepChipLabel(finish({ input: 10 }), { index: 1, elapsed: "elapsed 5s" })).toBe("Step 1 · in 10 · elapsed 5s");
+    // The non-carrier markers carry no elapsed.
     expect(stepChipLabel(finish({ input: 10 }), { index: 1 })).toBe("Step 1 · in 10");
     expect(stepChipLabel({ type: "step-start" }, { index: 1 })).toBe("Step 1");
-    // >1 step pair in the row → "round elapsed" (never a per-step duration)
-    expect(stepChipLabel(finish({ input: 10 }), { index: 2, elapsed: "elapsed 490m 16s", round: true })).toBe(
-      "Step 2 · in 10 · round elapsed 490m 16s",
+    // A row with SEVERAL step pairs reads EXACTLY the same (ARG-6): the figure
+    // is the message's, so it was never a per-step duration and needs no
+    // `round` prefix. StepLabelContext has no row-shape flag any more.
+    expect(stepChipLabel(finish({ input: 10 }), { index: 3, elapsed: "elapsed 490m 16s" })).toBe(
+      "Step 3 · in 10 · elapsed 490m 16s",
     );
-    expect(stepChipLabel({ type: "step-start" }, { index: 2, elapsed: "running", round: true })).toBe("Step 2 · round running");
-    // an unpaired step-start after an abort is the carrier → elapsed still shows
+    // … and a stale `round` flag from a pre-S1 caller changes nothing.
+    expect(stepChipLabel(finish({ input: 10 }), { index: 3, elapsed: "elapsed 490m 16s", round: true } as any)).toBe(
+      "Step 3 · in 10 · elapsed 490m 16s",
+    );
+    expect(stepChipLabel({ type: "step-start" }, { index: 4, elapsed: "running" })).toBe("Step 4 · running");
+    // An unpaired step-start after an abort is the carrier → elapsed still shows.
     expect(stepChipLabel({ type: "step-start" }, { index: 1, elapsed: "elapsed 3s" })).toBe("Step 1 · elapsed 3s");
+  });
+
+  it("elapsedTailTitle: the tail's TOOLTIP names the scope — 'message elapsed' settled, 'message running' in flight — never the visible text (ARG-15, operator decision D1)", () => {
+    expect(elapsedTailTitle("elapsed 5s")).toBe("message elapsed");
+    expect(elapsedTailTitle("elapsed 490m 16s")).toBe("message elapsed");
+    expect(elapsedTailTitle("running")).toBe("message running");
+    // End to end, for every tail shape the row can produce: never empty and
+    // never a copy of what the chip already shows.
+    const tails = [
+      rowElapsedTail({ time: { created: 1000, completed: 2000 } }, true),
+      rowElapsedTail({ time: { created: 0, completed: 29_416_000 } }, true),
+      rowElapsedTail({ time: { created: 1000 } }, false),
+    ];
+    expect(tails).toEqual(["elapsed 1s", "elapsed 490m 16s", "running"]);
+    const titles = tails.map((t) => elapsedTailTitle(t!));
+    expect(titles).toEqual(["message elapsed", "message elapsed", "message running"]);
+    for (const [t, title] of tails.map((t, i) => [t!, titles[i]] as const)) {
+      expect(title).not.toBe("");
+      expect(title).not.toBe(t);
+      expect(title.startsWith("message ")).toBe(true);
+    }
   });
 });
 

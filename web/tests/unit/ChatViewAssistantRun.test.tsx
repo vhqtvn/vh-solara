@@ -15,6 +15,11 @@
 //   - the single control discloses BOTH rows' activity (one state per run);
 //   - Step chips show explicit token buckets + the ROW elapsed, never a
 //     top-level sum / `total` (D4/D5);
+//   - the elapsed tail keeps ONE visible wording for every row shape
+//     (`elapsed X` / `running`); its scope word is the tail's TOOLTIP
+//     (`message elapsed` / `message running`, ARG-15) on the app's own
+//     tooltip carrier (`data-tip`), the tail's native `title` present and
+//     empty — mounted DOM;
 //   - the disclosure key is the parentID and nothing else (collapsed stays
 //     collapsed across an older-row prepend, a head removal, a revert, a
 //     split / merge and a session switch — obligation d; the non-contiguous
@@ -139,6 +144,34 @@ const groups = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLEleme
 const wrapOf = (group: HTMLElement) => group.querySelector('[class*="activity-rows-wrap"]') as HTMLElement;
 const chip = (root: HTMLElement, kind: "step-start" | "step-finish") =>
   (root.querySelector(`[data-kind="${kind}"]`)?.textContent ?? "").trim();
+/** Every Step marker of `root`, in DOM order (optionally one kind). */
+const markers = (root: HTMLElement, kind?: "step-start" | "step-finish") =>
+  Array.from(root.querySelectorAll<HTMLElement>(kind ? `[data-kind="${kind}"]` : '[data-kind^="step-"]'));
+/** The elapsed tail of a Step marker — its OWN inline span inside the label,
+ *  the only wrapped part of a chip (ARG-15, operator decision D1: the scope
+ *  word is the tail's TOOLTIP, never the visible text). Structure-based,
+ *  because the span deliberately carries no class: the marker's icon span
+ *  holds an <svg>; its label span holds text plus at most one span. null when
+ *  the marker carries no tail (a non-carrier, or a carrier whose row claims
+ *  nothing). */
+const tailEl = (marker: Element | null | undefined) =>
+  (marker?.querySelector("span > span") as HTMLElement | null) ?? null;
+/** The markers of `root` that carry a tail — "exactly one carrier" counts. */
+const carriers = (root: HTMLElement) => markers(root).filter((m) => tailEl(m));
+
+/** ARG-15 on one tail span (the STRUCTURE — jsdom has no hover): the tooltip
+ *  rides the app's own tooltip carrier, `data-tip` (web/src/components/
+ *  Tooltip.tsx: one delegated DOM bubble; the app avoids the native `title`),
+ *  and the span's native `title` is PRESENT and EMPTY — the parent-title
+ *  block that keeps the marker root's full-label tooltip from showing over
+ *  the app's bubble when the tail is hovered. Whether a real browser honours
+ *  the block is browser UI, asserted nowhere (ARG-15 rule 4); that the bubble
+ *  really appears is the desktop e2e's job (assistant-run.spec.ts). */
+function expectTailTooltip(tail: HTMLElement | null | undefined, tip: string) {
+  expect(tail?.getAttribute("data-tip")).toBe(tip);
+  expect(tail?.hasAttribute("title")).toBe(true);
+  expect(tail?.getAttribute("title")).toBe("");
+}
 
 async function mountScenario() {
   const utils = await mountChatView(SID);
@@ -194,20 +227,44 @@ describe("assistant run — one Assistant block, one shared Activity (screenshot
     expect(chip(a2, "step-start")).toBe("Step 2");
     // step-finish: explicit buckets >0 only, cache labelled separately, the
     // row elapsed (info.time.created -> completed) rendered ONCE per row on
-    // the row's LAST step marker.
+    // the row's LAST step marker — visible `elapsed X`, ONE wording for every
+    // row shape (ARG-6). The scope word is the tail's TOOLTIP, never the text
+    // (ARG-15, operator decision D1): the tail alone is wrapped in a span
+    // whose `data-tip` is `message elapsed`.
     expect(chip(a1, "step-finish")).toBe(
       "Step 1 · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s",
     );
     expect(chip(a2, "step-finish")).toBe("Step 2 · in 900 · out 120 · cache read 1.0k · elapsed 1s");
-    // No Step chip carries the old summed label or the `total` bucket. (The
-    // chips are read individually — the header's own "1.6k tok" basis is a
-    // different vocabulary and is asserted separately below.)
+    const f1 = markers(a1, "step-finish")[0];
+    const f2 = markers(a2, "step-finish")[0];
+    expect(tailEl(f1)?.textContent).toBe("elapsed 5s");
+    expectTailTooltip(tailEl(f1), "message elapsed");
+    expect(tailEl(f2)?.textContent).toBe("elapsed 1s");
+    expectTailTooltip(tailEl(f2), "message elapsed");
+    // Exactly ONE tail span per row, on the carrier; the row's step-start (a
+    // non-carrier) has none and still renders exactly its two spans …
+    expect(carriers(a1).length).toBe(1);
+    expect(carriers(a2).length).toBe(1);
+    expect(carriers(a1)[0]).toBe(f1);
+    expect(tailEl(markers(a1, "step-start")[0])).toBeNull();
+    expect(markers(a1, "step-start")[0]?.childElementCount).toBe(2);
+    // … and the marker keeps its hooks: one element per kind, its own `title`
+    // still the WHOLE label (INV-7).
+    expect(f1?.getAttribute("data-kind")).toBe("step-finish");
+    expect(f1?.childElementCount).toBe(2);
+    expect(f1?.getAttribute("title")).toBe(
+      "Step 1 · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s",
+    );
+    // No Step chip carries the old summed label or the `total` bucket, and the
+    // visible text never carries the scope word. (The chips are read
+    // individually — the header's own "1.6k tok" basis is a different
+    // vocabulary and is asserted separately below.)
     const chips = [a1, a2].flatMap((r) =>
       Array.from(r.querySelectorAll('[data-kind^="step-"]')).map((el) => (el.textContent ?? "").trim()),
     );
     expect(chips.length).toBe(4);
     for (const chipText of chips) {
-      for (const banned of ["951,260", "949,630", "3,040", "2,020", "total", "tok"]) {
+      for (const banned of ["951,260", "949,630", "3,040", "2,020", "total", "tok", "message"]) {
         expect(chipText).not.toContain(banned);
       }
     }
@@ -1126,7 +1183,7 @@ describe("assistant run — follow-up pins (P2-WEB-059)", () => {
     }
   });
 
-  it("[5] elapsed wiring of a row with SEVERAL step pairs: steps numbered 1..n, buckets per step, the ROW elapsed ONCE — on the LAST marker, worded 'round elapsed'", async () => {
+  it("[5] elapsed wiring of a row with SEVERAL step pairs: steps numbered 1..n, buckets per step, the ROW elapsed ONCE — on the LAST marker, visible 'elapsed' like any other row ('round' retired), tooltip 'message elapsed'", async () => {
     // A single-row run (the control is in-flow), three rounds in one row.
     // 1_000 → 29_417_000 ms = 29_416_000 ms = 490m 16s.
     const { container } = await mountChatView(SID);
@@ -1143,13 +1200,24 @@ describe("assistant run — follow-up pins (P2-WEB-059)", () => {
       "Step 2",
       "Step 2 · in 200 · out 10",
       "Step 3",
-      "Step 3 · in 300 · out 10 · round elapsed 490m 16s",
+      "Step 3 · in 300 · out 10 · elapsed 490m 16s",
     ]);
-    // Exactly one chip carries an elapsed, and it is the row's LAST marker.
+    // Exactly one chip carries an elapsed, and it is the row's LAST marker …
     const all = chips(a1);
     const withElapsed = all.filter((c) => c.includes("elapsed"));
-    expect(withElapsed).toEqual(["Step 3 · in 300 · out 10 · round elapsed 490m 16s"]);
+    expect(withElapsed).toEqual(["Step 3 · in 300 · out 10 · elapsed 490m 16s"]);
     expect(all[all.length - 1]).toBe(withElapsed[0]);
+    // … and it is the ONLY marker with a tail span: the row's several step
+    // pairs get no wording of their own (no `round` — ARG-6, operator decision
+    // D1) and the scope word rides the tooltip alone (ARG-15).
+    expect(all.filter((c) => c.includes("round"))).toEqual([]);
+    const cs = carriers(a1);
+    expect(cs.length).toBe(1);
+    expect(cs[0]).toBe(markers(a1)[markers(a1).length - 1]);
+    expect(cs[0]?.getAttribute("data-kind")).toBe("step-finish");
+    expect(tailEl(cs[0])?.textContent).toBe("elapsed 490m 16s");
+    expectTailTooltip(tailEl(cs[0]), "message elapsed");
+    expect(cs[0]?.getAttribute("title")).toBe("Step 3 · in 300 · out 10 · elapsed 490m 16s");
     // The badge counts activity rows only (3 reasoning + 3 tools); step
     // markers are bookkeeping.
     const control = a1.querySelector("[data-activity-head]");
@@ -1157,7 +1225,7 @@ describe("assistant run — follow-up pins (P2-WEB-059)", () => {
     expect((control?.textContent ?? "").trim()).toBe("Activity6");
   });
 
-  it("[5] the same row IN FLIGHT (not settled, trailing unpaired start): no elapsed on the closed steps, 'round running' on the open one", async () => {
+  it("[5] the same row IN FLIGHT (not settled, trailing unpaired start): no elapsed on the closed steps, visible 'running' with the 'message running' tooltip on the open one", async () => {
     const { container } = await mountChatView(SID);
     seedMessages(SID, { u1: mkUser("u1"), a1: rounds("a1", 3, { time: { created: 5_000 } }, true) });
     await flush();
@@ -1168,7 +1236,41 @@ describe("assistant run — follow-up pins (P2-WEB-059)", () => {
       "Step 2 · in 200 · out 10",
       "Step 3",
       "Step 3 · in 300 · out 10",
-      "Step 4 · round running",
+      "Step 4 · running",
     ]);
+    // The carrier is the trailing UNPAIRED step-start — a step-start carries
+    // the tail too, not only a step-finish — and its tooltip alone says the
+    // row is running (ARG-15).
+    const cs = carriers(row(container, "a1"));
+    expect(cs.length).toBe(1);
+    expect(cs[0]?.getAttribute("data-kind")).toBe("step-start");
+    expect(tailEl(cs[0])?.textContent).toBe("running");
+    expectTailTooltip(tailEl(cs[0]), "message running");
+    expect(cs[0]?.getAttribute("title")).toBe("Step 4 · running");
+  });
+
+  it("[5] the tail follows its label: when the in-flight row settles, the SAME marker reads 'elapsed X' with the 'message elapsed' tooltip — no remount, never a stale 'running'", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, { u1: mkUser("u1"), a1: rounds("a1", 1, { time: { created: 5_000 } }, true) });
+    await flush();
+    const carrier = carriers(row(container, "a1"))[0];
+    expect(carrier?.textContent?.trim()).toBe("Step 2 · running");
+    expect(tailEl(carrier)?.textContent).toBe("running");
+    expectTailTooltip(tailEl(carrier), "message running");
+    // The completion stamp arrives upstream (info.time.completed) while the
+    // row is still the newest: 5_000 → 6_400 = 1s.
+    setState("messages", SID, "byId", "a1", "info", "time", "completed", 6_400);
+    await flush();
+    // The SAME marker element (no remount), now settled — the split tracked
+    // the label change instead of caching the in-flight one.
+    const after = carriers(row(container, "a1"));
+    expect(after.length).toBe(1);
+    expect(after[0]).toBe(carrier);
+    expect(carrier?.textContent?.trim()).toBe("Step 2 · elapsed 1s");
+    expect(tailEl(carrier)?.textContent).toBe("elapsed 1s");
+    // The tooltip followed the label on the SAME span; the block stays.
+    expectTailTooltip(tailEl(carrier), "message elapsed");
+    expect(carrier?.getAttribute("title")).toBe("Step 2 · elapsed 1s");
+    expect(carrier?.childElementCount).toBe(2);
   });
 });

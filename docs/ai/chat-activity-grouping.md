@@ -5,12 +5,18 @@ Assistant block + one shared Activity disclosure for the assistant rows of one
 logical turn) and the **Step chips** (explicit token buckets + the row elapsed).
 
 - Code: `web/src/components/chat/assistantRun.ts` (pure policy — the ONLY
-  run-membership authority and the ONLY Step-chip wording source),
+  run-membership authority and the ONLY Step-chip wording source, tooltip
+  included),
   `chat/MessageParts.tsx`, `chat/MessageRow.tsx`, `Part.tsx`, `ChatView.tsx`.
 - Tests: `web/tests/unit/assistantRun.test.ts` (pure policy),
   `web/tests/unit/ChatViewAssistantRun.test.tsx` (mounted DOM contract),
-  `web/tests/e2e/assistant-run.spec.ts` (real browser: the shared toggle).
+  `web/tests/e2e/assistant-run.spec.ts` (real browser: the shared toggle, and
+  the tail's tooltip on a real hover).
 - Fixture: session `rungrp` in `pkg/fixtures/opencode.go`.
+- Opt-in mock fixture: session `stephier`, behind the flag
+  `VH_FIXTURE_STEP_HIERARCHY=1` (`pkg/fixtures/opencode.go`, pinned by
+  `opencode_step_hierarchy_test.go`) — the ≥3-step multi-row, two-step-pair
+  and step → prose shapes that `rungrp` lacks.
 
 ## Why
 
@@ -142,8 +148,15 @@ ASSISTANT @build model time cost ⓘ [copy inspect fork]   ← ONE head (the hea
 │ Thinking                                                │ continuation row's group
 │ ● Compress compress                                 0.6s │ (no head chrome)
 │ Step 2 · in 900 · out 120 · … · elapsed 1s             ┘
-                                        [copy inspect fork] ← the continuation row's OWN actions
+                                         [copy inspect fork] ← the continuation row's OWN actions
 ```
+
+The finish line's `elapsed X` tail carries the tooltip `message elapsed` on
+hover — the app's own tooltip (`data-tip`, `web/src/components/Tooltip.tsx`),
+not a native `title`: the visible text stays `elapsed X` for every row shape,
+and the scope word — one message, one row — lives only in that tooltip
+(ARG-15).
+
 
 - Every message stays its own `.msg[data-mid]` row and a DIRECT child of
   `.chat-content` — no wrapper element, no synthetic/representative message.
@@ -235,7 +248,8 @@ The chip wording comes ONLY from `stepChipLabel(part, ctx)`:
 
 ```
 Step n                                            (step-start)
-Step n · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s
+Step n · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 48k · elapsed 5s   ← the tail's tooltip: `message elapsed`
+                                 the tail alone is <span data-tip="message elapsed" title="">elapsed 5s</span>
 ```
 
 - **Explicit buckets only**: `in` = `tokens.input`, `out` = `tokens.output`,
@@ -258,18 +272,32 @@ Step n · in 1.2k · out 340 · reasoning 56 · cache read 900k · cache write 4
   `step-start`s of the run's EARLIER rows; a `step-finish` takes the number of
   the step it closes.
 - **Elapsed is ROW-level** (`info.time.created → info.time.completed`), rendered
-  ONCE per row on the row's LAST step marker, never per step: `elapsed X` when
-  the row holds at most one step pair, `round elapsed X` when it holds more (so
-  it is never read as a per-step duration). An in-flight row (not settled, no
-  completion) reads `running`; a settled row WITHOUT a completion (a
-  mid-history orphan) or with a clock skew claims nothing. No live ticking. A
-  row without any step marker carries no elapsed chip — the header keeps its
-  own time / cost metrics.
+  ONCE per row on the row's LAST step marker, never per step, with ONE visible
+  wording for EVERY row shape (ARG-6): `elapsed X`. The figure is the
+  message's — one assistant message, one row — never a single step's, so a row
+  with several step pairs reads exactly like a row with one (the former `round
+  elapsed X` prefix is retired). The scope word is the tail's TOOLTIP
+  (ARG-15): the tail alone is wrapped in a span whose `data-tip` is
+  `message elapsed` — the app's own tooltip (`web/src/components/Tooltip.tsx`),
+  not a native `title`. That span's native `title` is present and EMPTY (the
+  parent-title block): an element with no `title` of its own shows the nearest
+  ancestor's, and the marker root keeps its own `title` (the whole label,
+  INV-7), so without the block the marker's tooltip would show over the app's
+  bubble whenever the tail is hovered. An in-flight row (not settled, no
+  completion) reads `running`, tooltip `message running`; a settled row WITHOUT
+  a completion (a mid-history orphan) or with a clock skew claims nothing. No
+  live ticking. A row without any step marker carries no elapsed chip — the
+  header keeps its own time / cost metrics.
 - The chip label WRAPS (never truncates): the generic marker ellipsis hid the
-  trailing elapsed / cache buckets in a real browser.
-- The HEADER token basis is untouched and deliberately NOT unified with the
-  chip's: `messageMeta.costLabel` keeps showing `$cost · (input+output) tok`
-  per message. Two vocabularies for two questions (turn cost vs. step buckets).
+  trailing elapsed / cache buckets in a real browser. The tail span is inline
+  and carries no class, so the label breaks lines exactly where the plain
+  text did.
+- The HEADER is untouched and deliberately NOT unified with the chip's:
+  `messageMeta.costLabel` keeps showing `$cost · (input+output) tok` per
+  message, with no qualifier on the head line. Two vocabularies for two
+  questions (per-message cost vs. per-step buckets). The chip's tooltip, not
+  its text, scopes its own figure to the row — it adds no run total, and the
+  header keeps reading as it did.
 
 `fmtTok` is mirrored from `usage.ts` locally (the helper stays import-free);
 `assistantRun.test.ts` pins the parity.
@@ -334,7 +362,7 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 | ARG-3 | ONE disclosure state per TURN, keyed `p:<parentID>` (`m:<id>` only for a row without a parentID) — derived from the row alone, no ordinal / suffix / memory — so it survives an older-row prepend of ANY shape, a head removal, a mid-stream append, revert → unrevert, a removed row returning behind a new barrier, a split, a merge and a session switch; non-contiguous blocks of one turn share the state by design | `assistantRun.test.ts` (the four pinned traces, pure, on a local key model; one composite survival trace — evict + rehydrate, split, merge, a mid-stream append, a session switch — replayed through the production `toggleRunOpen` writer); `ChatViewAssistantRun.test.tsx` (collapsed stays collapsed: the same traces mounted, split / merge, session switch, evict + re-add, and the write direction of a toggle on a held row) |
 | ARG-4 | the five membership barriers never merge | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` (must-not-merge) |
 | ARG-5 | Step chip: explicit buckets, never `total`, no sums, nested + flat cache, degraded non-empty (INV-7; an orphan — leading or repeated — `step-finish` is numberless) | `assistantRun.test.ts`; `PartRenderContract.test.tsx`; `ChatViewAssistantRun.test.tsx` (a repeated finish, mounted) |
-| ARG-6 | elapsed is row-level, once per row, on the last marker; `round elapsed` for >1 step pair; no ticking | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` (a row with several step pairs, completed and in flight) |
+| ARG-6 | elapsed is row-level, once per row, on the last marker; ONE VISIBLE wording for every row shape — `elapsed X` settled, `running` in flight, whether the row holds one or several step pairs (no `round` variant); the scope word never enters the visible text; no ticking | `assistantRun.test.ts`; `ChatViewAssistantRun.test.tsx` (a row with several step pairs, completed and in flight) |
 | ARG-7 | header `costLabel` untouched and not unified with the chip wording | `ChatViewAssistantRun.test.tsx` (`.msg-cost` pin); `assistant-run.spec.ts` |
 | ARG-8 | the control stays reachable when the head row is Deferred or has no activity group | `ChatViewAssistantRun.test.tsx` (obligation e) |
 | ARG-9 | per-message copy / inspect / fork and the inspect panel stay per row | `ChatViewAssistantRun.test.tsx`; `ChatViewCopyGestureEdge` / `ChatViewCopyHold` (byte-unchanged) |
@@ -343,6 +371,7 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 | ARG-12 | Go stays a raw pass-through; the fixture seed is purely additive | `pkg/fixtures/opencode_run_grouping_test.go` |
 | ARG-13 | the real shared toggle collapses / expands BOTH rows' activity (real browser outcome) | `assistant-run.spec.ts` (lane 6) |
 | ARG-14 | ONE row with several activity stretches keeps ONE control for the whole row: every stretch discloses together, the prose between them stays visible and in place, the badge counts the whole row | `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches") |
+| ARG-15 | the elapsed tail's TOOLTIP: the tail is the only wrapped part of a Step chip — an inert, class-less `span` that carries the scope on the app's own tooltip carrier, `data-tip` (`web/src/components/Tooltip.tsx`; never a non-empty native `title`): `message elapsed` settled / `message running` in flight (`assistantRun.elapsedTailTitle`, its only source; never empty, never the visible text) — present ONLY on the row's elapsed carrier (which may be a `step-start`: an unpaired start in an in-flight row). PARENT-TITLE BLOCK: the tail's native `title` is present and empty (`title=""`), so the marker root's own non-empty `title` (the whole label, INV-7) does not show over the app's bubble when the tail is hovered; `data-kind` is unchanged. The block is asserted structurally only (a native tooltip is browser UI that no headless run can observe). The tail gets no class, no `tabindex` and no `aria-label`, so it has no keyboard-reachable tooltip and exposes nothing to a screen reader (pointer hover on a hover-capable device, or the `?` inspector on touch); no CSS targets the span | `assistantRun.test.ts` (`elapsedTailTitle`); `ChatViewAssistantRun.test.tsx` (the carrier's tail span, its `data-tip` and its empty `title`, settled and in flight; a `step-start` carrier; the non-carrier with no span; the tail following its label when the row settles); `assistant-run.spec.ts` (`expectTailTooltip` — the structure; `expectTailTipOnHover` — a real `hover()` shows the app's bubble, default desktop context) |
 
 ## Performance notes
 
