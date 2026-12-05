@@ -157,6 +157,10 @@ not a native `title`: the visible text stays `elapsed X` for every row shape,
 and the scope word — one message, one row — lives only in that tooltip
 (ARG-15).
 
+The `Step` lines are **bookends, not boxes**: each renders as a borderless
+caption in the same label column as `Thinking` and the tool names (see
+"Presentation — Step bookends" under "The Activity group").
+
 
 - Every message stays its own `.msg[data-mid]` row and a DIRECT child of
   `.chat-content` — no wrapper element, no synthetic/representative message.
@@ -196,6 +200,35 @@ Consequences for the common row shapes:
 
 Step chips are bookkeeping markers, not activity: the control's badge counts
 tools + reasoning only.
+
+**Presentation — Step bookends.** A Step marker is a *bookend*, not a box.
+Wherever it renders — inside the rail, or inline outside it — it is a
+borderless caption: no border and no stretch (a `step-start` shrinks to its
+content; a long finish line wraps to the column width and never truncates),
+11px against the 13px tool names, the same colour token as before
+(`--fg-dim`). The demotion is structural, not colour-only, so it holds in the
+e-ink themes. Inside the rail, `Thinking`, every tool name and every Step
+label share ONE column, 40px from the rail's content edge:
+
+| Row | What sits before the label |
+|---|---|
+| tool head | 6px padding · 7px status slot · 7px gap · 13px icon · 7px gap |
+| Thinking head | 20px inline start padding (it has no status slot) · 13px icon · 7px gap |
+| Step marker | 6px padding · 14px margin · 13px glyph slot · 7px gap |
+
+Outside the rail — a `Thinking` head or a Step marker that renders inline, not
+in an Activity group — the same rules apply, so those labels share a column of
+their own, the same 40px from their own left edge. That column sits 20px left
+of the rail's (the rail's own indent, unchanged); before S2 the inline chip sat
+35px left of it.
+
+A running tool's 10px spinner keeps the settled 7px status slot (a negative
+inline margin), so the column does not move while a tool runs. The rail itself
+is unchanged (`.activity-rows` border-left), and so are chronology, `data-kind`,
+the `title` (INV-7) and the label's wrap rules; patch / agent / compaction /
+unknown markers keep the boxed chip. The rules live in
+`web/src/components/Part.module.css`: the `[data-kind="step-start"]` /
+`[data-kind="step-finish"]` rules and the `.tool-head.reasoning-head` padding.
 
 ## One disclosure state per turn
 
@@ -372,6 +405,7 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 | ARG-13 | the real shared toggle collapses / expands BOTH rows' activity (real browser outcome) | `assistant-run.spec.ts` (lane 6) |
 | ARG-14 | ONE row with several activity stretches keeps ONE control for the whole row: every stretch discloses together, the prose between them stays visible and in place, the badge counts the whole row | `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches") |
 | ARG-15 | the elapsed tail's TOOLTIP: the tail is the only wrapped part of a Step chip — an inert, class-less `span` that carries the scope on the app's own tooltip carrier, `data-tip` (`web/src/components/Tooltip.tsx`; never a non-empty native `title`): `message elapsed` settled / `message running` in flight (`assistantRun.elapsedTailTitle`, its only source; never empty, never the visible text) — present ONLY on the row's elapsed carrier (which may be a `step-start`: an unpaired start in an in-flight row). PARENT-TITLE BLOCK: the tail's native `title` is present and empty (`title=""`), so the marker root's own non-empty `title` (the whole label, INV-7) does not show over the app's bubble when the tail is hovered; `data-kind` is unchanged. The block is asserted structurally only (a native tooltip is browser UI that no headless run can observe). The tail gets no class, no `tabindex` and no `aria-label`, so it has no keyboard-reachable tooltip and exposes nothing to a screen reader (pointer hover on a hover-capable device, or the `?` inspector on touch); no CSS targets the span | `assistantRun.test.ts` (`elapsedTailTitle`); `ChatViewAssistantRun.test.tsx` (the carrier's tail span, its `data-tip` and its empty `title`, settled and in flight; a `step-start` carrier; the non-carrier with no span; the tail following its label when the row settles); `assistant-run.spec.ts` (`expectTailTooltip` — the structure; `expectTailTipOnHover` — a real `hover()` shows the app's bubble, default desktop context) |
+| ARG-16 | label columns align: inside an Activity group, `Thinking`, every tool name and every Step label start at the same x; a Step marker is a borderless caption (in the rail and inline) that shrinks to its content and wraps, never truncates; the rail is unchanged | `assistant-run.spec.ts` (`expectOneLabelColumn` — real layout, default desktop and 390px contexts; jsdom has no layout, so no unit test) |
 
 ## Performance notes
 
@@ -387,7 +421,10 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
   recomputation is linear in the list and allocates only the slot list.
 - The control sits outside `Deferred` when hoisted — it is cheap static chrome.
 - New CSS is layout-only (margins, text wrapping). Step chips wrap rather than
-  truncate; no mask / backdrop-filter / contain / content-visibility.
+  truncate; the Step bookends and the one label column add layout properties
+  only (border width, padding, gap, margin, font size, `align-self`) — no new
+  tokens, shadows or motion. No mask / backdrop-filter / contain /
+  content-visibility.
 
 ## Not in scope (deliberate)
 

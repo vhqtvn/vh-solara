@@ -114,6 +114,35 @@ async function expectChipReadable(chip: Locator) {
   expect(overflow, "step chip label is clipped").toBeLessThanOrEqual(1);
 }
 
+/** One label column (docs/ai/chat-activity-grouping.md, ARG-16): inside an
+ *  Activity group the Thinking label, the tool label and the Step labels all
+ *  start at the same x. Real layout only — jsdom has none — and measured as
+ *  viewport `left`, so it holds in the desktop and the 390px phone context
+ *  alike. The Step labels are the boxless bookends: they are located by the
+ *  same substring class match expectChipReadable uses. Tolerance 1px: glyph
+ *  origins can round differently on fractional device pixels. */
+async function expectOneLabelColumn(group: Locator) {
+  const lefts = await group.evaluate((el) => {
+    const left = (n: Element) => Math.round(n.getBoundingClientRect().left * 100) / 100;
+    let thinking: number | null = null;
+    let tool: number | null = null;
+    for (const name of Array.from(el.querySelectorAll(".tool-head .tool-name"))) {
+      const isThinking = name.closest(".tool-head")!.classList.contains("reasoning-head");
+      if (isThinking && thinking === null) thinking = left(name);
+      if (!isThinking && tool === null) tool = left(name);
+    }
+    const steps = Array.from(el.querySelectorAll('[data-kind^="step-"] [class*="part-marker-label"]')).map(left);
+    return { thinking, tool, steps };
+  });
+  expect(lefts.thinking, "the group has a Thinking label").not.toBeNull();
+  expect(lefts.tool, "the group has a tool label").not.toBeNull();
+  expect(lefts.steps.length, "the group has Step labels").toBeGreaterThan(0);
+  const all = [lefts.thinking!, lefts.tool!, ...lefts.steps];
+  const spread = Math.max(...all) - Math.min(...all);
+  const shown = `thinking ${lefts.thinking}, tool ${lefts.tool}, steps ${lefts.steps.join("/")}`;
+  expect(spread, `labels share one column (${shown})`).toBeLessThanOrEqual(1);
+}
+
 /** The elapsed tail of a Step chip — the carrier's OWN span inside the label,
  *  the only wrapped part of a chip (ARG-15, operator decision D1: the visible
  *  text is unchanged and the scope word is the tail's TOOLTIP). The span
@@ -248,6 +277,11 @@ test("one Assistant block with ONE shared control for the two same-parentID rows
     "message elapsed",
   );
   await expectChipReadable(stepChip(a2, "step-finish"));
+  // One label column (ARG-16): Thinking, the tool and the Step labels of EACH
+  // row's activity group start at the same x — real layout, which jsdom has
+  // none of.
+  await expectOneLabelColumn(a1.locator("[data-activity]"));
+  await expectOneLabelColumn(a2.locator("[data-activity]"));
   const runText = (await page.locator(RUN_ROWS).allTextContents()).join(" ");
   for (const banned of ["951,260", "949,630", "3,040", "2,020"]) expect(runText).not.toContain(banned);
   // The header token basis is untouched and NOT unified with the chip's.
@@ -447,6 +481,9 @@ test.describe("mobile layout (390×844, touch)", () => {
       await expect(actions).toHaveCSS("opacity", "1");
       await expect(row.locator("button.msg-copy")).toHaveCount(1);
     }
+    // One label column at 390 px too (ARG-16) — before the real tap below.
+    await expectOneLabelColumn(a1.locator("[data-activity]"));
+    await expectOneLabelColumn(a2.locator("[data-activity]"));
     // Real tap on the shared control: both rows' activity collapses.
     const g1 = a1.locator("[data-activity]");
     const g2 = a2.locator("[data-activity]");

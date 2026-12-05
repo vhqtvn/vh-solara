@@ -12,6 +12,8 @@
        .tool-diag-loc  web/tests/e2e/smoke.spec.ts:36 (.locator)
    - .no-toggle stays :global — it only ever modifies the global .tool-head, so a
      bare :global(.tool-head.no-toggle) carries it with zero scoping benefit lost.
+   - .reasoning-head (the Thinking head) is carried the same way: it only ever
+     modifies the global .tool-head (one label column — see the rule below).
    - Modifier/state classes .rot / .open / .error / .needs-input / .live and the
      dynamic tool status strings (running/completed/error, set via classList
      {[status()]: true}) stay :global — they are shared across components or are
@@ -76,9 +78,21 @@
 /* A row with nothing to expand isn't a toggle. */
 :global(.tool-head.no-toggle) { cursor: default; }
 :global(.tool-head.no-toggle:hover) { background: transparent; }
+/* One label column (docs/ai/chat-activity-grouping.md, "label columns align").
+   A Thinking head has no status slot, so its label sat 14px left of every tool
+   name and Step label. The same inline start as 6px + the 7px slot + the 7px
+   gap puts "Thinking" at x=40 with them. Layout-only: the SAME element with
+   the same handler and the same box (width stays 100%) — only its inline start
+   padding changes. Inline Thinking rows (outside an Activity group) get it
+   too. Like .no-toggle, a bare :global compound outranks :global(.tool-head). */
+:global(.tool-head.reasoning-head) { padding-left: 20px; }
 .tool-status { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); flex: 0 0 auto; }
-/* Running tool: the session-list shimmer, smaller and accent-tinted. */
-.tool-spin { flex: 0 0 auto; color: var(--accent); display: inline-flex; }
+/* Running tool: the session-list shimmer, smaller and accent-tinted. The 10px
+   glyph is 3px wider than the settled 7px status dot, which pushed the tool
+   name 3px right of every other label while the tool ran. The negative inline
+   margin keeps its margin box the same 7px slot, so the label column does not
+   move between the running and the settled state (one label column). */
+.tool-spin { flex: 0 0 auto; color: var(--accent); display: inline-flex; margin-inline: -1.5px; }
 /* Status strings (running/completed/error) are dynamic classList keys — :global. */
 :global(.tool.running) .tool-status { background: var(--accent); }
 :global(.tool.completed) .tool-status { background: var(--ok); }
@@ -315,7 +329,9 @@
    contract. Same cheap visual recipe as .file-chip: an inline-flex chip with a
    small icon + label. No mask-image/backdrop-filter/contain (this sits in the
    GPU-hot chat-scroll surface; see AGENTS.md GPU-perf bans). data-kind carries
-   the original type so tests/inspection can assert each kind rendered. */
+   the original type so tests/inspection can assert each kind rendered.
+   step-start / step-finish keep this element (classes, data-kind, title, the
+   label rules) but drop the box: the Step bookend rules below. */
 .part-marker {
   display: inline-flex;
   align-items: center;
@@ -348,6 +364,39 @@
   max-width: none;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* Step bookends: accounting, not activity (docs/ai/chat-activity-grouping.md,
+   "The Activity group"). A Step marker is a BORDERLESS CAPTION wherever it
+   renders — inside the Activity rail, where the stretching flex column turned
+   it into a full-width bordered bar, and inline outside the rail, where it was
+   a small bordered chip 20px left of those bars. One look for "Step" now.
+   The demotion is STRUCTURAL, so it does not ride on colour and holds in the
+   e-ink themes: border removed, stretch removed, 11px against .tool-name's
+   13px. The finish line still WRAPS (the -wrap rules above) and never
+   truncates: shrink-to-content, bounded by the column. Chronology, data-kind
+   and title (INV-7) are untouched — this is presentation only.
+   Layout-only: no new tokens, shadows or motion; no mask-image /
+   backdrop-filter / contain (GPU-hot chat-scroll surface). The selectors carry
+   the data kind, so they outrank .part-marker regardless of source order, and
+   patch / agent / compaction / unknown markers keep the boxed chip above. */
+.part-marker[data-kind="step-start"],
+.part-marker[data-kind="step-finish"] {
+  align-self: flex-start;  /* the start caption shrinks to content, no bar */
+  max-width: 100%;         /* the finish line still wraps, never truncates */
+  border: 0;
+  padding: 2px 6px;        /* inline padding = .tool-head */
+  gap: 7px;                /* = .tool-head */
+  font-size: 11px;
+}
+/* The Step glyph sits on the TOOL icon's slot (x=20..33), so its label lands
+   in the same column as a tool name and as "Thinking": 6px padding + 14px
+   (the 7px status slot + 7px gap a tool head has in front of its icon) + the
+   13px slot + the 7px gap = x=40. */
+.part-marker[data-kind="step-start"] .part-marker-ico,
+.part-marker[data-kind="step-finish"] .part-marker-ico {
+  width: 13px;             /* the tool icon slot; the 11px glyph centers on it */
+  justify-content: center;
+  margin-left: 14px;       /* status slot 7px + gap 7px */
 }
 
 /* --- e-ink profile: held-back streaming presentation --- */
