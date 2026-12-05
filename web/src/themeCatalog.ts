@@ -23,7 +23,7 @@ export interface ThemeDef {
 }
 
 export const THEMES: ThemeDef[] = [
-  { id: "dark", name: "Dark", swatch: { bg: "#0d1117", fg: "#c9d1d9", accent: "#58a6ff", accent2: "#d2a8ff" } },
+  { id: "dark", name: "Dark", swatch: { bg: "#0a0c10", fg: "#e7e9ee", accent: "#7aa2ff", accent2: "#d2a8ff" } },
   { id: "dim", name: "Dim", swatch: { bg: "#1c2128", fg: "#adbac7", accent: "#539bf5", accent2: "#dcbdfb" } },
   { id: "midnight", name: "Midnight", swatch: { bg: "#06080d", fg: "#c9d1d9", accent: "#6cb6ff", accent2: "#b39dff" } },
   { id: "hc", name: "High contrast", swatch: { bg: "#000000", fg: "#ffffff", accent: "#4cc2ff", accent2: "#e0a3ff" } },

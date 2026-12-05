@@ -47,22 +47,16 @@ interface Drift {
  *   - a listed pair drifts to any OTHER value → DRIFT, the test fails;
  *   - a listed pair is fixed and agrees again → the entry is STALE, the test
  *     fails until it is deleted (so the strict comparison applies again).
+ * EMPTY: the catalog `dark` swatch follows what the page paints. Dark has no
+ * block in foundation/tokens.css; it is painted by `:root.theme-dark` in
+ * styles/legacy/80-professional-pass.css (imported last: "cooler canvas,
+ * brighter text, a calmer indigo accent") and the swatch carries those
+ * values, so preview and page agree for every theme. To park a drift here,
+ * copy both colours
+ * from the `DRIFT …` line the failure prints — and only for a deliberate
+ * palette decision.
  */
-const KNOWN_DRIFT: Drift[] = [
-  // Found the first time this spec ran, and the reason this spec exists. The
-  // catalog's `dark` swatch — like the SPA's base `:root` in
-  // foundation/tokens.css — describes the STOCK dark palette, but the page
-  // PAINTS the default theme from a later refinement: `:root.theme-dark` in
-  // styles/legacy/80-professional-pass.css ("cooler canvas, brighter text, a
-  // calmer indigo accent") re-declares --bg / --fg / --accent and wins on
-  // specificity. So the picker's Dark swatch previews the stock palette while
-  // the page paints the refined one. --accent-2 is not refined and agrees.
-  // Fixing it is a palette decision (edit the swatch, or the refinement) —
-  // not a test edit; delete these entries when it lands.
-  { theme: "dark", token: "--bg", swatch: "rgb(13, 17, 23)", applied: "rgb(10, 12, 16)" },
-  { theme: "dark", token: "--fg", swatch: "rgb(201, 209, 217)", applied: "rgb(231, 233, 238)" },
-  { theme: "dark", token: "--accent", swatch: "rgb(88, 166, 255)", applied: "rgb(122, 162, 255)" },
-];
+const KNOWN_DRIFT: Drift[] = [];
 
 /** One theme as the page has it after a pick. */
 interface Applied {

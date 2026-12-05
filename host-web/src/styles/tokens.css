@@ -6,8 +6,12 @@
  * each embedded SPA iframe keeps its own independent theme (different
  * storage key: vh-host:theme:v1 here vs vh.theme.v1 in the SPA).
  *
- * :root carries the DEFAULT (dark) palette verbatim — the pre-change look —
- * plus the tokens that DERIVE from the palette via var()/color-mix so every
+ * :root carries the DEFAULT (dark) palette — --bg / --fg / --fg-dim /
+ * --accent are what the SPA PAINTS for Dark (its `:root.theme-dark` block in
+ * web/src/styles/legacy/80-professional-pass.css, imported last, refining the
+ * SPA's base :root; web/tests/unit/themeCatalogParity.test.ts guards the
+ * mirror). --bg-soft and --border are the host's own. Also here: the tokens
+ * that DERIVE from the palette via var()/color-mix so every
  * theme block only overrides the 6 core colors: --accent-soft tracks
  * --accent, --sash tracks --border, --shadow-* are softened once for all
  * light themes via the .host-theme-light marker (set alongside the theme
@@ -20,18 +24,19 @@
  * `:root.theme-<id>` blocks in web/src/styles/foundation/tokens.css
  * (--bg→--bg, --bg-2→--bg-soft, --border/--fg/--fg-dim/--accent verbatim).
  * "custom" (the SPA's user-built theme) is intentionally absent — the host
- * picker offers the curated catalog only. There is deliberately no
- * .theme-dark block: dark IS the :root default (as in the SPA).
+ * picker offers the curated catalog only. `dark` has no block here either:
+ * dark IS the :root default (the SPA reaches the same colours through the
+ * professional pass's late `:root.theme-dark` block — see above).
  */
 
 :root {
-  --bg: #0d1117;
+  --bg: #0a0c10;
   --bg-soft: #161b22;
   --bg-elev: #1c2330;
   --border: #30363d;
-  --fg: #e6edf3;
-  --fg-dim: #8b949e;
-  --accent: #58a6ff;
+  --fg: #e7e9ee;
+  --fg-dim: #8b93a3;
+  --accent: #7aa2ff;
   --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
   --good: #3fb950;
   --warn: #d29922;

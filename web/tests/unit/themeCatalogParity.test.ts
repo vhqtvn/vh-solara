@@ -2,33 +2,44 @@
 //
 // Theme-catalog PARITY GUARD (mechanical — replaces hand-sync vigilance).
 //
-// Four surfaces are hand-synced around web/src/themeCatalog.ts (the shared
+// The surfaces hand-synced around web/src/themeCatalog.ts (the shared
 // single source of truth for BOTH SPAs' curated theme list):
-//   1. the catalog itself (ids + light flags),
-//   2. the `:root.theme-<id>` palette blocks in the SPA's own
-//      web/src/styles/foundation/tokens.css (a catalog id without a block
-//      there silently renders the default `dark` palette in the SPA),
-//   3. the `.theme-<id>` palette blocks in host-web/src/styles/tokens.css,
+//   1. the catalog itself (ids, light flags, and the swatch the pickers
+//      PREVIEW),
+//   2. the SPA's palette blocks, which live in TWO stylesheets:
+//        - web/src/styles/foundation/tokens.css — the base `:root` (the stock
+//          palette an unthemed document falls back to) plus ONE
+//          `:root.theme-<id>` block per catalog theme except `custom`/`dark`
+//          (a catalog id without a block there silently renders the base
+//          palette in the SPA);
+//        - web/src/styles/legacy/80-professional-pass.css — imported LAST
+//          (styles/main.css) and carrying the ONLY `:root.theme-dark` palette
+//          block: the refined default Dark the page actually paints. It beats
+//          the base `:root` on specificity wherever it sits.
+//   3. the `.theme-<id>` palette blocks in host-web/src/styles/tokens.css
+//      (`dark` has no block there: the host `:root` default IS its dark
+//      palette),
 //   4. the inline pre-paint `ids` / light-marker lists in
 //      host-web/index.html (the no-flash head script — a catalog id missing
 //      there costs a one-paint flash; a wrong light entry costs wrong
 //      shadows/color-scheme).
-// This test fs-reads the three CSS/HTML files and asserts set equality
-// against the catalog, so editing any one surface without the others fails
+// This test fs-reads these files and asserts set equality against the
+// catalog, so editing any one surface without the others fails
 // `npm run test:unit` instead of shipping silent drift.
 //
 // It guards TWO levels:
-//   EXISTENCE — the id / light-flag set equality above;
+//   EXISTENCE — the id / light-flag set equality above, plus WHERE the SPA's
+//   palette blocks may live (one `dark` block, in the pass; none anywhere
+//   else);
 //   VALUES — the catalog swatch the pickers PREVIEW must be the colour the
 //   palette blocks APPLY, and the SPA and host palettes must agree with each
 //   other. A block that exists but carries a stale colour used to pass the
 //   id-level guard silently; the value level turns that into a failure that
 //   names the pairing, theme and token.
 //
-// It lives in web/tests/unit even though two of the four surfaces are
-// host-web files: host-web has NO unit lane — web's vitest is the repo's
-// only unit lane — and the default node environment makes plain fs reads
-// fine here.
+// It lives in web/tests/unit even though two of the surfaces are host-web
+// files: host-web has NO unit lane — web's vitest is the repo's only unit
+// lane — and the default node environment makes plain fs reads fine here.
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -37,7 +48,9 @@ import { THEMES, type ThemeDef } from "../../src/themeCatalog";
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // web/tests/unit
 const repoRoot = path.resolve(here, "..", "..", "..");
-const SPA_TOKENS_PATH = path.join(repoRoot, "web", "src", "styles", "foundation", "tokens.css");
+const SPA_SRC = path.join(repoRoot, "web", "src");
+const SPA_TOKENS_PATH = path.join(SPA_SRC, "styles", "foundation", "tokens.css");
+const SPA_PASS_PATH = path.join(SPA_SRC, "styles", "legacy", "80-professional-pass.css");
 const TOKENS_PATH = path.join(repoRoot, "host-web", "src", "styles", "tokens.css");
 const INDEX_HTML_PATH = path.join(repoRoot, "host-web", "index.html");
 
@@ -48,6 +61,9 @@ const INDEX_HTML_PATH = path.join(repoRoot, "host-web", "index.html");
 //  - "dark": dark IS the host's :root default palette (there is deliberately
 //    no .theme-dark block), and the pre-paint script guards
 //    `id !== "dark"` separately, so the inline ids list omits it too.
+// On the SPA side `custom` is absent for the same reason, and `dark` has no
+// block in foundation/tokens.css because its palette block is the
+// professional pass's `:root.theme-dark` — asserted on its own below.
 const EXEMPT = new Set(["custom", "dark"]);
 
 const catalogIds = THEMES.map((t) => t.id);
@@ -62,20 +78,38 @@ function parseInlineList(raw: string): string[] {
 
 const tokens = fs.readFileSync(TOKENS_PATH, "utf8");
 const spaTokens = fs.readFileSync(SPA_TOKENS_PATH, "utf8");
+const spaPass = fs.readFileSync(SPA_PASS_PATH, "utf8");
 const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
 
-// `:root.theme-<id> {` palette blocks — the file's only .theme-* selectors
-// (the `:root.host-theme-light` marker block does not match this shape).
-const cssThemeIds = [...tokens.matchAll(/:root\.theme-([a-z0-9-]+)\s*\{/g)].map((m) => m[1]);
+/** CSS with its comments removed — the shape every regex below consumes. */
+const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 
-// Same selector shape in the SPA's tokens.css — but that file also carries
-// the generic light MARKER block `:root.theme-light-scoped { … }` (the class
-// applyTheme toggles for every light theme; NOT a catalog id), which matches
-// the pattern too, so it is excluded by name.
+/** Ids of a stylesheet's `:root.theme-<id> {` palette blocks, in source order. */
+const themeBlockIds = (css: string) => [...strip(css).matchAll(/:root\.theme-([a-z0-9-]+)\s*\{/g)].map((m) => m[1]);
+
+/** Every `.css` file under `dir`, recursively. */
+function cssFilesUnder(dir: string): string[] {
+  const out: string[] = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...cssFilesUnder(p));
+    else if (ent.isFile() && ent.name.endsWith(".css")) out.push(p);
+  }
+  return out;
+}
+
+// `:root.theme-<id> {` palette blocks — each file's only .theme-* selectors
+// shaped like a palette block (the `:root.host-theme-light` marker block does
+// not match this shape).
+const cssThemeIds = themeBlockIds(tokens);
+
+// The SPA's foundation file also carries the generic light MARKER block
+// `:root.theme-light-scoped { … }` (the class applyTheme toggles for every
+// light theme; NOT a catalog id), which matches the pattern too, so it is
+// excluded by name.
 const SPA_MARKER_CLASSES = new Set(["light-scoped"]);
-const spaCssThemeIds = [...spaTokens.matchAll(/:root\.theme-([a-z0-9-]+)\s*\{/g)]
-  .map((m) => m[1])
-  .filter((id) => !SPA_MARKER_CLASSES.has(id));
+const spaCssThemeIds = themeBlockIds(spaTokens).filter((id) => !SPA_MARKER_CLASSES.has(id));
+const spaPassThemeIds = themeBlockIds(spaPass).filter((id) => !SPA_MARKER_CLASSES.has(id));
 
 // The inline comma-wrapped lists: `var ids = ",…,";` for the full id set, and
 // the `",…,".indexOf(` literal inside the light-marker branch for lightIds.
@@ -91,11 +125,39 @@ describe("theme catalog ↔ host-web parity guard (existence)", () => {
   });
 
   it("every catalog theme (except custom/dark) has a :root.theme-<id> palette block — and no extras", () => {
-    expect([...expectedIds].sort()).toEqual([...new Set(cssThemeIds)].sort());
+    expect([...new Set(cssThemeIds)].sort()).toEqual([...expectedIds].sort());
   });
 
   it("every catalog theme (except custom/dark) has a :root.theme-<id> palette block in the SPA's foundation/tokens.css — and no extras", () => {
-    expect([...expectedIds].sort()).toEqual([...new Set(spaCssThemeIds)].sort());
+    expect([...new Set(spaCssThemeIds)].sort()).toEqual([...expectedIds].sort());
+  });
+
+  it("the SPA's dark palette is defined in ONE place: exactly one :root.theme-dark block, in the professional pass — and none in foundation", () => {
+    // A second definition anywhere is exactly the drift this guard exists
+    // for: the file the VALUE model reads last would win silently.
+    expect(spaPassThemeIds, "palette blocks in legacy/80-professional-pass.css").toEqual(["dark"]);
+    expect(spaCssThemeIds, "foundation/tokens.css declares dark again").not.toContain("dark");
+  });
+
+  it("no other stylesheet under web/src declares a palette-shaped :root.theme-<id> block", () => {
+    // "Palette-shaped" = the selector is exactly `:root.theme-<id>` (a CSS
+    // module's `:global(:root.theme-<id>)` wrapper included) with no
+    // descendant part, so consumer rules such as
+    // `:root.theme-light-scoped .md pre { … }` do not match. Such a block
+    // anywhere else would be a palette definition the VALUE guard's
+    // two-file model below cannot see. (A text scan of the .css files only:
+    // it does not see other selector shapes or JS-injected CSS — the
+    // real-browser twin, web/tests/e2e/theme-palette.spec.ts, backstops
+    // those.)
+    const PALETTE_BLOCK = /:root\.theme-([a-z0-9-]+)\)?\s*\{/g;
+    const paletteFiles = new Set([SPA_TOKENS_PATH, SPA_PASS_PATH]);
+    const offenders: string[] = [];
+    for (const file of cssFilesUnder(SPA_SRC)) {
+      if (paletteFiles.has(file)) continue;
+      const ids = [...new Set([...strip(fs.readFileSync(file, "utf8")).matchAll(PALETTE_BLOCK)].map((m) => m[1]))];
+      if (ids.length > 0) offenders.push(`${path.relative(repoRoot, file)}: ${ids.join(", ")}`);
+    }
+    expect(offenders, "palette blocks outside foundation/tokens.css and the professional pass").toEqual([]);
   });
 
   it("the inline pre-paint ids list equals the catalog (except custom/dark) — no extras either way", () => {
@@ -189,6 +251,36 @@ function rootBlocks(css: string): RootBlock[] {
 }
 
 /**
+ * The body text of every block at-rule (`@media { … }`, `@keyframes { … }`,
+ * nested ones included) in comment-stripped CSS: the text between the braces
+ * of a block whose prelude starts with `@`. String literals are skipped, so a
+ * brace inside `content: "{"` cannot change the nesting.
+ */
+function atRuleBodies(css: string): string[] {
+  const out: string[] = [];
+  const stack: { atRule: boolean; bodyFrom: number }[] = [];
+  let preludeFrom = 0;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      while (i + 1 < css.length && css[i + 1] !== c) i += css[i + 1] === "\\" ? 2 : 1;
+      continue; // past the closing quote
+    }
+    if (c === "{") {
+      stack.push({ atRule: css.slice(preludeFrom, i).trim().startsWith("@"), bodyFrom: i + 1 });
+      preludeFrom = i + 1;
+    } else if (c === "}") {
+      const frame = stack.pop();
+      if (frame?.atRule) out.push(css.slice(frame.bodyFrom, i));
+      preludeFrom = i + 1;
+    } else if (c === ";") {
+      preludeFrom = i + 1;
+    }
+  }
+  return out;
+}
+
+/**
  * The custom-property environment the browser computes for one theme: the
  * bare `:root` blocks first (specificity 0,1,0 — they lose to any class block
  * wherever they sit), then every matching class block in source order (equal
@@ -219,6 +311,21 @@ const hostEnv = (css: string, t: ThemeDef) =>
     css,
     (s) => s === ":root" || s === `:root.theme-${t.id}` || (Boolean(t.light) && s === ":root.host-theme-light"),
   );
+
+/**
+ * The SPA surface the VALUE guard models: foundation/tokens.css FIRST, the
+ * professional pass LAST — exactly the @import order of styles/main.css
+ * (tokens.css is the first import, 80-professional-pass.css the last). Over
+ * that concatenation `envFor` IS the cascade for custom properties on <html>:
+ * the bare `:root` blocks (the stock base, then the pass's own layout tokens)
+ * lose to any class block, and a theme's class blocks apply in source order.
+ * So `dark` — the one theme with no foundation block — resolves the base
+ * `:root` refined by the pass's `:root.theme-dark`, which is what the page
+ * paints. (The model is exact only while every root block it reads is
+ * unconditional: the two token files carry no at-rule at all, and the pass
+ * is asserted to keep every `:root` selector out of its at-rule bodies.)
+ */
+const spaSurface = `${spaTokens}\n${spaPass}`;
 
 /**
  * Normalise a colour for comparison: hex case, 3-digit shorthand and
@@ -288,35 +395,27 @@ function parity(themes: ThemeDef[], spaCss: string, hostCss: string): Report {
     for (const key of HOST_KEYS) {
       check("catalog→host", t.id, HOST_TOKEN[key], t.swatch[key], "catalog", host.get(HOST_TOKEN[key]), "host");
     }
-    // The host mirrors the SPA's --fg-dim in every block it has (its :root
-    // default is the host's own palette, not a mirror — not compared).
-    if (t.id !== "dark") {
-      check("spa→host", t.id, "--fg-dim", spa.get("--fg-dim"), "spa", host.get("--fg-dim"), "host");
-    }
+    // The host mirrors the SPA's --fg-dim in every theme — for `dark`, the
+    // pass's value against the host :root default.
+    check("spa→host", t.id, "--fg-dim", spa.get("--fg-dim"), "spa", host.get("--fg-dim"), "host");
   }
   return report;
 }
 
 /**
- * Pre-existing VALUE drift between two surfaces, found the first time this
- * guard ran and deliberately NOT fixed inside a test slice (the fix is a
- * palette / catalog decision). Each entry pins BOTH sides exactly, so the
+ * Pre-existing VALUE drift between two surfaces, pinned on BOTH sides so the
  * drift can neither grow nor hide:
  *   - the same key drifting to any OTHER value is new drift → fails;
  *   - the key no longer drifting (either side was fixed) makes the entry
- *     stale → fails until it is deleted.
+ *   - stale → fails until it is deleted.
+ * EMPTY: the catalog `dark` swatch and the host dark default both follow the
+ * palette the SPA paints (the professional pass's `:root.theme-dark`), so
+ * every guarded value agrees on all three surfaces. A drift may be parked
+ * here only with exactly its two colours — copy them from the
+ * `DRIFT <pairing> <theme> <token>: <expected> ≠ <actual>` line the failure
+ * prints — and only while it is a known, deliberate palette decision.
  */
-const KNOWN_DRIFT: Drift[] = [
-  // Found the first time this guard ran. The host's :root default palette —
-  // what "dark" resolves to on the host, since there is deliberately no
-  // .theme-dark block — is the host shell's own pre-catalog ink: --fg
-  // #e6edf3. The catalog's `dark` swatch (and the SPA's :root) carry #c9d1d9.
-  // Effect: the "text" dot of the host picker's Dark swatch previews a
-  // slightly darker grey than the host paints. Fixing it means editing the
-  // catalog or the host dark palette (a palette decision, not a test edit) —
-  // then delete this entry so the strict comparison applies again.
-  { pairing: "catalog→host", theme: "dark", token: "--fg", expected: "#c9d1d9", actual: "#e6edf3" },
-];
+const KNOWN_DRIFT: Drift[] = [];
 
 /**
  * Non-literal colour values (var(), color-mix(), named colours…) whose
@@ -333,20 +432,20 @@ const sameSkip = (a: Skipped, b: Skipped) =>
   a.surface === b.surface && a.theme === b.theme && a.token === b.token && a.value === b.value;
 
 /** Drift on one pairing that the ledger does not pin exactly. */
-const unledgered = (r: Report, pairing: Pairing) =>
+const unledgered = (r: Report, pairing: Pairing, ledger: Drift[] = KNOWN_DRIFT) =>
   r.drift.filter(
-    (d) => d.pairing === pairing && !KNOWN_DRIFT.some((k) => sameKey(k, d) && k.expected === d.expected && k.actual === d.actual),
+    (d) => d.pairing === pairing && !ledger.some((k) => sameKey(k, d) && k.expected === d.expected && k.actual === d.actual),
   );
 
 /** Everything wrong with the drift set relative to the ledger: new drift, drifted-again drift, stale entries. */
-function driftProblems(r: Report): string[] {
+function driftProblems(r: Report, ledger: Drift[] = KNOWN_DRIFT): string[] {
   const out: string[] = [];
   for (const d of r.drift) {
-    if (!KNOWN_DRIFT.some((k) => sameKey(k, d) && k.expected === d.expected && k.actual === d.actual)) {
+    if (!ledger.some((k) => sameKey(k, d) && k.expected === d.expected && k.actual === d.actual)) {
       out.push(`DRIFT ${fmtDrift(d)}`);
     }
   }
-  for (const k of KNOWN_DRIFT) {
+  for (const k of ledger) {
     if (!r.drift.some((d) => sameKey(k, d))) {
       out.push(`stale ledger entry: ${k.pairing} ${k.theme} ${k.token} no longer drifts — delete it from KNOWN_DRIFT`);
     }
@@ -370,10 +469,13 @@ function skipProblems(r: Report): string[] {
   return out;
 }
 
-// Nord is the mutation subject of the "bites" tests below. Its real palette
-// values are read back from the surfaces themselves — never hand-copied here,
-// so the tests keep working when the palette is retuned.
+// Nord is the mutation subject of the "bites" tests below, and `dark` joins
+// it wherever the two surfaces resolve a theme differently (the pass's block
+// on the SPA side, the :root default on the host). Their real palette values
+// are read back from the surfaces themselves — never hand-copied here, so the
+// tests keep working when a palette is retuned.
 const NORD = THEMES.find((t) => t.id === "nord")!;
+const DARK = THEMES.find((t) => t.id === "dark")!;
 const hex = (v: string | undefined) => {
   if (v === undefined) throw new Error("expected a value");
   const n = normaliseHex(v);
@@ -382,27 +484,47 @@ const hex = (v: string | undefined) => {
 };
 const realAccent = () => hex(NORD.swatch.accent);
 const realHostDim = () => hex(hostEnv(tokens, NORD).get("--fg-dim"));
+const realDarkAccent = () => hex(DARK.swatch.accent);
+const realSpaDarkDim = () => hex(spaEnv(spaSurface, DARK).get("--fg-dim"));
 
 /** `run` with one LATE declaration appended to the file of a pairing's applied side —
- *  an override the real cascade would honour (later, equal-specificity block). */
+ *  an override the real cascade would honour (later, equal-specificity block).
+ *  On the SPA side "late" means after the pass: still the last word. */
 function withLate(pairing: Pairing, theme: string, decl: string): Report {
   const onHost = pairing !== "catalog→spa";
   // `dark` has no host block — it resolves the host :root, so that is where
   // an override of its host value has to go.
   const selector = onHost && theme === "dark" ? ":root" : `:root.theme-${theme}`;
   const css = `\n${selector} { ${decl} }\n`;
-  return onHost ? parity(THEMES, spaTokens, tokens + css) : parity(THEMES, spaTokens + css, tokens);
+  return onHost ? parity(THEMES, spaSurface, tokens + css) : parity(THEMES, spaSurface + css, tokens);
 }
 
 describe("theme catalog ↔ palette VALUE parity guard", () => {
-  const run = (themes: ThemeDef[] = THEMES, spaCss: string = spaTokens, hostCss: string = tokens) =>
+  const run = (themes: ThemeDef[] = THEMES, spaCss: string = spaSurface, hostCss: string = tokens) =>
     parity(themes, spaCss, hostCss);
 
-  it("both palette files keep every root token block unconditional (the guard models no at-rule cascade)", () => {
-    const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+  it("foundation/tokens.css and the host tokens keep every root token block unconditional (no at-rule at all)", () => {
     const atRule = /@(media|supports|layer|container)\b/;
     expect(strip(spaTokens)).not.toMatch(atRule);
     expect(strip(tokens)).not.toMatch(atRule);
+  });
+
+  it("the professional pass keeps every :root block unconditional: no at-rule body contains a :root selector (the guard models no at-rule cascade)", () => {
+    // The pass DOES carry @media blocks (reduced-motion, narrow layouts) —
+    // harmless only while none of them nests a :root selector. The moment
+    // one does, the block parser would read it as unconditional and the
+    // model below would be silently wrong, so this fails first, loudly.
+    const nested = atRuleBodies(strip(spaPass)).filter((body) => body.includes(":root"));
+    expect(nested, "a :root selector inside an at-rule of legacy/80-professional-pass.css").toEqual([]);
+  });
+
+  it("bites: a :root block nested in an at-rule is exactly what the pass precondition catches", () => {
+    const conditional = ":root { --a: 1; }\n@media (prefers-color-scheme: dark) {\n  :root.theme-dark { --a: 2; }\n}\n";
+    // The precondition sees it …
+    expect(atRuleBodies(conditional).filter((body) => body.includes(":root"))).toHaveLength(1);
+    // … which matters, because the block parser cannot: it would resolve --a
+    // to 2 for every user, unconditionally.
+    expect(envFor(conditional, (s) => s === ":root.theme-dark").get("--a")).toBe("2");
   });
 
   it("every guarded value resolves on every surface — no theme lost a palette declaration", () => {
@@ -410,11 +532,7 @@ describe("theme catalog ↔ palette VALUE parity guard", () => {
     expect(r.unresolved, `compared ${r.compared} values`).toEqual([]);
   });
 
-  it("catalog swatch == the SPA's foundation/tokens.css palette (bg, fg, accent, accent-2) for every theme with a palette", () => {
-    // `dark` has no block here: it resolves the base :root — which is the
-    // dark palette this file declares. (A LATE `:root.theme-dark` refinement
-    // lives in legacy/80-professional-pass.css, outside this file: what the
-    // page finally paints is web/tests/e2e/theme-palette.spec.ts's question.)
+  it("catalog swatch == the SPA's painted palette (bg, fg, accent, accent-2) for every theme: its foundation block, or for `dark` the professional pass's block over the base :root", () => {
     expect(unledgered(run(), "catalog→spa").map(fmtDrift)).toEqual([]);
   });
 
@@ -422,7 +540,7 @@ describe("theme catalog ↔ palette VALUE parity guard", () => {
     expect(unledgered(run(), "catalog→host").map(fmtDrift)).toEqual([]);
   });
 
-  it("SPA --fg-dim == host --fg-dim for every theme that has a host block", () => {
+  it("SPA --fg-dim == host --fg-dim for every theme; dark compares the pass's value against the host :root default", () => {
     expect(unledgered(run(), "spa→host").map(fmtDrift)).toEqual([]);
   });
 
@@ -456,9 +574,22 @@ describe("theme catalog ↔ palette VALUE parity guard", () => {
     );
   });
 
+  it("bites: ONE changed `dark` swatch value turns red on both palette surfaces (the pass's block, and the host :root default)", () => {
+    const mutated: ThemeDef[] = THEMES.map((t) =>
+      t.id === "dark" ? { ...t, swatch: { ...t.swatch, accent: "#ABCDEF" } } : t,
+    );
+    const real = realDarkAccent();
+    expect(driftProblems(run(mutated))).toEqual(
+      expect.arrayContaining([
+        `DRIFT catalog→spa dark --accent: #abcdef ≠ ${real}`,
+        `DRIFT catalog→host dark --accent: #abcdef ≠ ${real}`,
+      ]),
+    );
+  });
+
   it("bites: ONE changed SPA value turns red (a late block overriding the palette, exactly as the cascade would)", () => {
     expect(spaTokens, "mutation target present").toContain(":root.theme-nord {");
-    const late = (decl: string) => spaTokens + `\n:root.theme-nord { ${decl} }\n`;
+    const late = (decl: string) => spaSurface + `\n:root.theme-nord { ${decl} }\n`;
     // --accent is compared against the catalog …
     expect(run(THEMES, late("--accent: #ABCDEF;"), tokens).drift).toContainEqual({
       pairing: "catalog→spa",
@@ -475,45 +606,91 @@ describe("theme catalog ↔ palette VALUE parity guard", () => {
       expected: "#abcdef",
       actual: realHostDim(),
     });
+    // `dark` is compared against the professional pass's block, so a late
+    // refinement of it is red too …
+    expect(run(THEMES, spaSurface + "\n:root.theme-dark { --accent: #ABCDEF; }\n", tokens).drift).toContainEqual({
+      pairing: "catalog→spa",
+      theme: "dark",
+      token: "--accent",
+      expected: realDarkAccent(),
+      actual: "#abcdef",
+    });
+    // … and so is an edit INSIDE that block — the declaration the model reads
+    // as dark's definition (looked up from the catalog, not hand-copied).
+    const decl = `--accent: ${DARK.swatch.accent};`;
+    expect(spaPass, "mutation target present in the pass").toContain(decl);
+    expect(run(THEMES, `${spaTokens}\n${spaPass.replace(decl, "--accent: #ABCDEF;")}`, tokens).drift).toContainEqual({
+      pairing: "catalog→spa",
+      theme: "dark",
+      token: "--accent",
+      expected: realDarkAccent(),
+      actual: "#abcdef",
+    });
   });
 
   it("bites: ONE changed host value turns red", () => {
     expect(tokens, "mutation target present").toContain(":root.theme-nord {");
     const late = tokens + "\n:root.theme-nord { --accent: #ABCDEF; }\n";
-    expect(run(THEMES, spaTokens, late).drift).toContainEqual({
+    expect(run(THEMES, spaSurface, late).drift).toContainEqual({
       pairing: "catalog→host",
       theme: "nord",
       token: "--accent",
       expected: realAccent(),
       actual: "#abcdef",
     });
+    // `dark` resolves the host :root default — on both pairings that read it.
+    expect(withLate("catalog→host", "dark", "--accent: #ABCDEF;").drift).toContainEqual({
+      pairing: "catalog→host",
+      theme: "dark",
+      token: "--accent",
+      expected: realDarkAccent(),
+      actual: "#abcdef",
+    });
+    expect(withLate("spa→host", "dark", "--fg-dim: #ABCDEF;").drift).toContainEqual({
+      pairing: "spa→host",
+      theme: "dark",
+      token: "--fg-dim",
+      expected: realSpaDarkDim(),
+      actual: "#abcdef",
+    });
   });
 
   it("bites: a non-literal palette value (var()) is skipped LOUDLY — counted, and red until ledgered", () => {
-    const late = spaTokens + "\n:root.theme-nord { --accent: var(--accent-2); }\n";
+    const late = spaSurface + "\n:root.theme-nord { --accent: var(--accent-2); }\n";
     const r = run(THEMES, late, tokens);
     expect(r.skipped).toContainEqual({ surface: "spa", theme: "nord", token: "--accent", value: "var(--accent-2)" });
     expect(skipProblems(r)).toEqual(["UNLEDGERED non-literal value: spa nord --accent = var(--accent-2)"]);
   });
 
+  // The three ratchet tests below drive the ledger with a SYNTHETIC drift,
+  // in memory: the real ledger is empty, so there is nothing real to pin,
+  // heal or worsen. A late host override of Nord's --accent is the drift; a
+  // one-entry ledger holding exactly that drift is "the known one".
+  const NORD_PIN: Drift = { pairing: "catalog→host", theme: "nord", token: "--accent", expected: realAccent(), actual: "#abcdef" };
+  const nordHost = (decl: string) => run(THEMES, spaSurface, tokens + `\n:root.theme-nord { ${decl} }\n`);
+
+  it("bites: a ledgered drift is accepted only with exactly its two colours", () => {
+    const drifted = nordHost("--accent: #ABCDEF;");
+    expect(drifted.drift, "the pinned drift is real in this run").toContainEqual(NORD_PIN);
+    // Pinned on both sides → clean …
+    expect(driftProblems(drifted, [NORD_PIN])).toEqual([]);
+    // … but a ledger entry naming any other colour does not cover it.
+    expect(driftProblems(drifted, [{ ...NORD_PIN, actual: "#000000" }])).toEqual([`DRIFT ${fmtDrift(NORD_PIN)}`]);
+  });
+
   it("bites: fixing a ledgered drift without deleting its entry turns the ratchet red (stale entry)", () => {
-    expect(KNOWN_DRIFT.length, "the ledger pins at least one real drift").toBeGreaterThan(0);
-    for (const k of KNOWN_DRIFT) {
-      // Heal the applied side so it equals the previewed side again.
-      const healed = withLate(k.pairing, k.theme, `${k.token}: ${k.expected};`);
-      expect(driftProblems(healed)).toContain(
-        `stale ledger entry: ${k.pairing} ${k.theme} ${k.token} no longer drifts — delete it from KNOWN_DRIFT`,
-      );
-    }
+    const healed = nordHost(`--accent: ${NORD.swatch.accent};`);
+    expect(healed.drift.some((d) => sameKey(d, NORD_PIN)), "healed: the key no longer drifts").toBe(false);
+    expect(driftProblems(healed, [NORD_PIN])).toEqual([
+      "stale ledger entry: catalog→host nord --accent no longer drifts — delete it from KNOWN_DRIFT",
+    ]);
   });
 
   it("bites: a ledgered key drifting FURTHER is new drift, not the known one", () => {
-    for (const k of KNOWN_DRIFT) {
-      const worse = withLate(k.pairing, k.theme, `${k.token}: #010203;`);
-      const entry = worse.drift.find((d) => sameKey(k, d));
-      expect(entry, `${k.pairing} ${k.theme} ${k.token} still drifts`).toBeDefined();
-      expect(entry!.actual).toBe("#010203");
-      expect(driftProblems(worse)).toContain(`DRIFT ${fmtDrift(entry!)}`);
-    }
+    const worse = nordHost("--accent: #010203;");
+    const entry = worse.drift.find((d) => sameKey(d, NORD_PIN));
+    expect(entry, "the key still drifts").toBeDefined();
+    expect(entry!.actual).toBe("#010203");
+    expect(driftProblems(worse, [NORD_PIN])).toEqual([`DRIFT ${fmtDrift(entry!)}`]);
   });
 });
