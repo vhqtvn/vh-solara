@@ -57,6 +57,16 @@
   --ok: #3fb950;
   --sel: #1f6feb; /* selection / "current" highlight base */
   --info: #388bfd; /* informational status — blue sibling of --danger/--warn/--ok, same saturated mid-tone posture (between --sel and --accent) so it reads on both light and dark; tint/translucent variants derive via color-mix at the use site */
+  /* Status TEXT tokens — the relation --danger-fg (above) has to --danger.
+     FLAT status text (nothing filled behind it) reads through these, never
+     through the mid-tones (the mid-tones measure ≈2.3:1 on light surfaces).
+     They default to the mid-tones, so every DARK theme resolves them to the
+     colors its text already used; :root.theme-light-scoped overrides them with
+     dark text-grade hues, and the paper / e-ink variants re-pin their own.
+     Floors are guarded by web/tests/unit/themeContrast.test.ts. */
+  --ok-fg: var(--ok);
+  --warn-fg: var(--warn);
+  --info-fg: var(--info);
 
   /* Elevation shadow tiers (popovers/menus → toast pills & dropdowns →
      dialogs/overlays), pure black at fixed alphas so every dark theme derives
@@ -133,8 +143,17 @@
    still wins. Both follow the relation the declaring light themes use:
    --code-bg = --bg-2 (the shaded tint) and --code-surface = --bg (the page
    surface — 11 of the 12 light themes that declare it; `light` alone pins it
-   to --bg-2). Dark themes never carry the marker class, so they keep the base
-   defaults or their own values. */
+    to --bg-2). Dark themes never carry the marker class, so they keep the base
+   defaults or their own values.
+   LOAD-BEARING POSITION: this block must stay ABOVE every `:root.theme-<id>`
+   block. It wins nothing on specificity — a marker block and a theme block
+   are both (0,2,0) — so "default" here means nothing more than EARLIER
+   SOURCE ORDER; moved below a theme block it would silently override that
+   theme's own values. The mirror-image block further down (the light
+   OVERRIDES: --fg-strong, --danger-fg, the status text tokens, --accent-fg,
+   softer shadows) is load-bearing in the opposite direction: it must stay
+   BELOW the curated light-theme blocks, because there the marker block is
+   meant to win. */
 :root.theme-light-scoped { --code-bg: var(--bg-2); --code-surface: var(--bg); }
 
 /* Light theme: variable overrides for the app chrome. Code syntax colors come
@@ -282,7 +301,7 @@
 }
 :root.theme-solarized-light {
   --bg: #fdf6e3; --bg-2: #eee8d5; --border: #ddd6c1;
-  --fg: #586e75; --fg-dim: #93a1a1; --accent: #268bd2; --accent-2: #d33682;
+  --fg: #586e75; --fg-dim: #657b83; --accent: #268bd2; --accent-2: #d33682; /* --fg-dim = base00, the palette's content tone; its comment tone (base1 #93a1a1) measured 2.48:1 on --code-surface */
 }
 :root.theme-monokai {
   --bg: #272822; --bg-2: #2d2e27; --border: #49483e;
@@ -360,7 +379,7 @@
 }
 :root.theme-catppuccin-latte {
   --bg: #eff1f5; --bg-2: #e6e9ef; --border: #ccd0da;
-  --fg: #4c4f69; --fg-dim: #8c8fa1; --accent: #1e66f5; --accent-2: #8839ef;
+  --fg: #4c4f69; --fg-dim: #5c5f77; --accent: #1e66f5; --accent-2: #8839ef; /* --fg-dim = subtext1; overlay1 (#8c8fa1) measured 2.83:1 on --code-surface */
 }
 :root.theme-rose-pine-dawn {
   --bg: #faf4ed; --bg-2: #fffaf3; --border: #dfdad9;
@@ -369,14 +388,15 @@
 /* Atom One Light. (Atom team, atom-one-light — light variant of One Dark.) */
 :root.theme-one-light {
   --bg: #fafafa; --bg-2: #f0f0f0; --border: #e5e5e5;
-  --fg: #383a42; --fg-dim: #9da0a6; --accent: #4078f2; --accent-2: #a626a4;
+  --fg: #383a42; --fg-dim: #696c77; --accent: #4078f2; --accent-2: #a626a4; /* --fg-dim = mono-2; the legacy ≈mono-3 grey #9da0a6 measured 2.51:1 on --code-surface */
   --code-bg: #f0f0f0; --code-surface: #fafafa;
   --md-h2: #0184bc; --md-code: #50a14f;
 }
 /* Ayu Light. (ayu theme — light variant; blue accent + warm orange.) */
 :root.theme-ayu-light {
   --bg: #fafafa; --bg-2: #f3f3f0; --border: #e6e7e8;
-  --fg: #5b6773; --fg-dim: #97989e; --accent: #399ee6; --accent-2: #f9ae58;
+  --fg: #5b6773; --fg-dim: #828e9f; --accent: #399ee6; --accent-2: #f9ae58; /* --fg-dim = upstream ui.fg, ≈3.18:1 on --code-surface */
+  /*   (the literal 828E9F appears at ayu-theme/ayu-colors d461f02; current master expresses the same colour as a translucent composite). Chosen over editor.fg #5c6166, which collapsed the dim↔normal step to ≈1.08:1; the old #97989e measured 2.76:1 */
   --code-bg: #f3f3f0; --code-surface: #fafafa;
 }
 /* Flexoki Light. (Steph Ango, flexoki — the paper-white variant; markdown
@@ -412,9 +432,23 @@
 }
 /* On light themes the most-prominent text must be dark, not white. */
 /* Light-theme overrides apply to ALL light themes via the generic marker class
-   (set in theme.ts), so Shire (light) gets them too — not just `light`. */
+   (set in theme.ts), so Shire (light) gets them too — not just `light`.
+   The OTHER `:root.theme-light-scoped` block (above, under the base :root) is
+   the opposite half of this arrangement: DEFAULTS that a theme block may still
+   beat. This one OVERRIDES, so its position is load-bearing in the mirror
+   direction — it must stay BELOW the curated light-theme blocks (equal
+   specificity; source order decides) and ABOVE the paper / e-ink variant
+   blocks, which re-pin these tokens for their own inks. */
 :root.theme-light-scoped {
-  --fg-strong: var(--fg); --danger-fg: #cf222e; --accent-fg: #fff;
+  --fg-strong: var(--fg); --danger-fg: #b62333; --accent-fg: #fff;
+  /* Status TEXT tokens (flat status text; fills and borders keep the saturated
+     mid-tones — see the base --ok-fg note). Dark hues picked to clear 4.5:1 on
+     --code-surface in EVERY light theme; the binding surface is the darkest
+     light paper, Kanagawa Lotus #f2ecbc (ok 6.16 / warn 5.91 / info 6.33 /
+     danger 5.34 there). --danger-fg is #b62333 rather than the #cf222e it
+     used to be for the same reason: 4.46:1 on that paper. The paper / e-ink
+     blocks below override these with their own inks. */
+  --ok-fg: #116329; --warn-fg: #7d4e00; --info-fg: #0550ae;
   /* The dark-theme shadow alphas render as heavy grey blobs on a light page —
      soften the tiers (borders already carry most of the separation). */
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -443,6 +477,8 @@
   --fg: #161616; --fg-dim: #5a5a58; --accent: #2b2b2b; --accent-2: #4d4d4d;
   --code-bg: #e9e9e6; --code-surface: #f4f4f2;
   --danger: #161616; --danger-fg: #161616; --warn: #4d4d4d; --ok: #6b6b6b; --sel: #2b2b2b;
+  /* Status TEXT stays grayscale: the variant's own greys, not the light default hues. */
+  --warn-fg: var(--warn); --ok-fg: var(--ok);
   --md-h1: #161616; --md-h2: #2b2b2b; --md-h3: var(--fg);
   --md-link: #161616; --md-code: #2b2b2b; --md-marker: #2b2b2b;
   --md-quote: #5a5a58; --md-quote-border: #9a9a97;
@@ -455,6 +491,9 @@
   --fg: #24231f; --fg-dim: #6a685f; --accent: #4f7a8f; --accent-2: #9c6b52;
   --code-bg: #e2e0d6; --code-surface: #eceae2;
   --danger: #a8503f; --danger-fg: color-mix(in srgb, var(--danger) 70%, #000000); --warn: #997b3a; --ok: #5f7e4f; --sel: #4f7a8f;
+  /* Status TEXT: the muted ok / warn hues darkened 30% — the same derivation
+     as --danger-fg above (the raw hues measure 3.80:1 / 3.32:1 on this paper). */
+  --ok-fg: color-mix(in srgb, var(--ok) 70%, #000000); --warn-fg: color-mix(in srgb, var(--warn) 70%, #000000);
   --md-h1: #9c6b52; --md-h2: #4f7a8f; --md-h3: var(--fg);
   --md-link: #4f6f8f; --md-code: #5f7e4f; --md-marker: #9c6b52;
   --md-quote: #6a685f; --md-quote-border: #b0a08f;
@@ -490,6 +529,8 @@
 :root.theme-eink {
   --border: #6e6e6e; --accent: #000000; --accent-2: #000000;
   --danger: #000000; --danger-fg: #000000; --warn: #3a3a3a; --ok: #5e5e5e; --sel: #000000; --info: #4c4c4c;
+  /* Status TEXT stays grayscale: the variant's own greys (same split as --danger-fg). */
+  --warn-fg: var(--warn); --ok-fg: var(--ok); --info-fg: var(--info);
   --md-h1: #000000; --md-h2: #000000; --md-h3: #000000;
   --md-link: #000000; --md-code: #000000; --md-marker: #000000;
   --md-quote: #3a3a3a; --md-quote-border: #6e6e6e;
@@ -523,6 +564,8 @@
 :root.theme-eink-color {
   --border: #7a7a7a; --accent: #0b5cad; --accent-2: #b3431a;
   --danger: #c0271b; --danger-fg: var(--danger); --warn: #9a6400; --ok: #2e7d32; --sel: #0b5cad;
+  /* Status TEXT follows the variant's saturated hues, like --danger-fg (5.13:1 / 5.00:1). */
+  --ok-fg: var(--ok); --warn-fg: var(--warn);
   --md-h1: #b3431a; --md-h2: #0b5cad; --md-h3: #000000;
   --md-link: #0b5cad; --md-code: #2e7d32; --md-marker: #b3431a;
   --md-quote: #555555; --md-quote-border: #7a7a7a;

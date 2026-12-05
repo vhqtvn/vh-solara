@@ -551,7 +551,12 @@
   text-underline-offset: 2px;
 }
 .ocu-log-toggle:hover { color: var(--fg); }
-/* Restart result reads as a distinct terminal state, not another log line. */
+/* Restart result reads as a distinct terminal state, not another log line.
+    The text uses the status TEXT tokens (--ok-fg here; --danger-fg for the
+    failure state below, light themes only): this box paints on --code-surface,
+    where the base mid-tones measure ≈2.1–3.4:1 in the light themes that
+    inherit them (the 3px left bar stays a mid-tone — it is an accent, not
+    text). */
 .ocu-restart-result {
   margin: 0;
   padding: 8px 10px;
@@ -559,14 +564,21 @@
   border-left: 3px solid var(--ok);
   border-radius: 6px;
   font-size: 12.5px;
-  color: var(--ok);
+  color: var(--ok-fg);
   background: var(--code-surface);
 }
 /* Failure result keeps the same result-box treatment, recolored to danger so a
-   failed restart does not read as success-green. */
+   failed restart does not read as success-green. Dark themes must keep the
+   --danger mid-tone this text already used: the DARK default of --danger-fg is
+   a light pink (#ffb4ba), not the --danger hue, so switching unconditionally
+   would recolor every dark theme. Only light themes take --danger-fg (their
+   darker red), which clears 4.5:1 on --code-surface. */
 .ocu-restart-result.err {
   color: var(--danger);
   border-left-color: var(--danger);
+}
+:root.theme-light-scoped .ocu-restart-result.err {
+  color: var(--danger-fg);
 }
 .m-group-label {
   font-size: 11px;

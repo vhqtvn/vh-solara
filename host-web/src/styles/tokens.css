@@ -258,13 +258,13 @@ body {
 :root.theme-solarized-light {
   color-scheme: light;
   --bg: #fdf6e3; --bg-soft: #eee8d5; --border: #ddd6c1;
-  --fg: #586e75; --fg-dim: #93a1a1; --accent: #268bd2;
+  --fg: #586e75; --fg-dim: #657b83; --accent: #268bd2; /* --fg-dim mirrors web/src/styles/foundation/tokens.css: palette base00 (the base1 #93a1a1 it replaced measured 2.48:1) */
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-catppuccin-latte {
   color-scheme: light;
   --bg: #eff1f5; --bg-soft: #e6e9ef; --border: #ccd0da;
-  --fg: #4c4f69; --fg-dim: #8c8fa1; --accent: #1e66f5;
+  --fg: #4c4f69; --fg-dim: #5c5f77; --accent: #1e66f5; /* --fg-dim mirrors web/src/styles/foundation/tokens.css: palette subtext1 (the overlay1 #8c8fa1 it replaced measured 2.83:1) */
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-rose-pine-dawn {
@@ -308,13 +308,13 @@ body {
 :root.theme-one-light {
   color-scheme: light;
   --bg: #fafafa; --bg-soft: #f0f0f0; --border: #e5e5e5;
-  --fg: #383a42; --fg-dim: #9da0a6; --accent: #4078f2;
+  --fg: #383a42; --fg-dim: #696c77; --accent: #4078f2; /* --fg-dim mirrors web/src/styles/foundation/tokens.css: palette mono-2 (the ≈mono-3 #9da0a6 it replaced measured 2.51:1) */
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-ayu-light {
   color-scheme: light;
   --bg: #fafafa; --bg-soft: #f3f3f0; --border: #e6e7e8;
-  --fg: #5b6773; --fg-dim: #97989e; --accent: #399ee6;
+  --fg: #5b6773; --fg-dim: #828e9f; --accent: #399ee6; /* --fg-dim mirrors web/src/styles/foundation/tokens.css: palette ui.fg (the old #97989e it replaced measured ≈2.76:1; the darker editor.fg #5c6166 was rejected because it collapsed the dim↔normal step to ≈1.08:1) */
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-flexoki-light {

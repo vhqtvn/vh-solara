@@ -160,3 +160,11 @@ export async function settledTopLineNumber(page: Page): Promise<number> {
   }
   throw new Error(`terminal scroll marker never settled (last: ${prev})`);
 }
+
+// The theme catalog (web/src/themeCatalog.ts — pure data, no imports): the ONE
+// list the real ThemePicker renders. Specs derive "every light theme" from it
+// instead of hand-copying ids, so a theme matrix cannot silently fall behind
+// the catalog. Specs do not import from src/ directly (repo e2e convention);
+// this util is the bridge, the same way host-web/tests/e2e/util.ts re-exports
+// LS_KEY from ../../src/theme.
+export { THEMES } from "../../src/themeCatalog";

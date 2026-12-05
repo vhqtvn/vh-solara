@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { projectUrl } from "./util";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { projectUrl, THEMES } from "./util";
 
 // Parse "rgb(r, g, b)" / "rgba(...)" to a 0–255 luminance-ish channel sum.
 function channelSum(color: string): number {
@@ -26,7 +26,9 @@ test("every semantic theme variable is defined (no referenced-but-undefined vars
   // dark fallbacks but never defined. Guard that they all resolve to a value.
   const VARS = [
     "--bg-input", "--bg-elev", "--fg-strong",
-    "--accent-fg", "--danger-fg", "--danger", "--warn", "--ok", "--sel",
+    "--accent-fg", "--danger-fg", "--danger", "--warn", "--ok", "--sel", "--info",
+    // Status TEXT tokens (the readable-on-light siblings of the mid-tones).
+    "--ok-fg", "--warn-fg", "--info-fg",
   ];
   const missing = await page.evaluate((vars: string[]) => {
     const cs = getComputedStyle(document.documentElement);
@@ -178,13 +180,90 @@ async function probeBackground(page: import("@playwright/test").Page, decl: stri
   }, decl);
 }
 
-test("markdown code block background follows the theme's --code-bg in light themes (no fixed white slab)", async ({ page }) => {
+// ---------------------------------------------------------------------------
+// Shared light-theme matrix helpers.
+// ---------------------------------------------------------------------------
+
+const htmlClasses = (page: Page) =>
+  page.evaluate(() => Array.from(document.documentElement.classList));
+
+// Every light theme in the catalog, in catalog order — the SAME list the real
+// ThemePicker renders. Derived, never hand-copied: a light theme joins every
+// matrix below the moment it enters the catalog.
+const LIGHT_THEMES = THEMES.filter((t) => t.light).map((t) => ({ id: t.id, name: t.name }));
+
+// The custom theme's picker entry (its display name carries an ellipsis).
+const CUSTOM = THEMES.find((t) => t.id === "custom")!;
+const DARK = THEMES.find((t) => t.id === "dark")!;
+
+type MatrixTheme = { id: string; name: string; light?: boolean; custom?: boolean };
+
+// Every catalog light theme, then the custom theme in LIGHT mode.
+const LIGHT_MATRIX: MatrixTheme[] = [
+  ...LIGHT_THEMES,
+  { id: CUSTOM.id, name: CUSTOM.name, custom: true },
+];
+
+// Pick a theme through the REAL ThemePicker and wait until <html> carries its
+// class — and, for a light theme, the generic light marker applyTheme() sets.
+async function pickTheme(page: Page, dialog: Locator, theme: MatrixTheme) {
+  await dialog.locator(`[role="option"][title="${theme.name}"]`).click();
+  await expect
+    .poll(() => htmlClasses(page), { message: `${theme.name}: html classes` })
+    .toContain(`theme-${theme.id}`);
+  if (theme.light) {
+    await expect
+      .poll(() => htmlClasses(page), { message: `${theme.name}: light marker` })
+      .toContain("theme-light-scoped");
+  }
+}
+
+// The custom theme in LIGHT mode, entered through the app's real mechanism:
+// with the custom entry selected, Settings → Theme renders the custom-theme
+// editor right under the picker (seven color inputs + the light-mode
+// checkbox). The custom theme has NO stylesheet block — applyTheme() writes
+// these seven vars inline — so it relies on the light-scoped defaults for
+// everything else (--code-bg, --code-surface, the status text tokens).
+const CUSTOM_LIGHT_FIELDS: Record<string, string> = {
+  Background: "#ffffff",
+  Surface: "#f6f8fa",
+  Border: "#d0d7de",
+  Text: "#1f2328",
+  "Dim text": "#656d76",
+  Accent: "#0969da",
+  "Accent 2": "#8250df",
+};
+const CUSTOM_LIGHT_MODE = "Light mode (syntax + diff colors)";
+
+async function useCustomLightTheme(page: Page, dialog: Locator) {
+  await pickTheme(page, dialog, { id: CUSTOM.id, name: CUSTOM.name });
+  // Exact-text match: "Text" must not also hit "Dim text", "Accent" not "Accent 2".
+  const field = (label: string) =>
+    dialog.locator("label").filter({ has: page.getByText(label, { exact: true }) });
+  await expect(field(CUSTOM_LIGHT_MODE)).toBeVisible();
+  for (const [label, hex] of Object.entries(CUSTOM_LIGHT_FIELDS)) {
+    await field(label).locator("input[type=color]").fill(hex);
+  }
+  await field(CUSTOM_LIGHT_MODE).locator("input[type=checkbox]").check();
+  await expect(page.locator("html")).toHaveClass(/theme-light-scoped/);
+}
+
+// The matrix step shared by the three theme matrices: pick the theme through
+// the real picker — the custom theme via its real editor.
+async function useMatrixTheme(page: Page, dialog: Locator, theme: MatrixTheme) {
+  if (theme.custom) await useCustomLightTheme(page, dialog);
+  else await pickTheme(page, dialog, theme);
+}
+
+test("markdown code block background follows the theme's --code-bg in every light theme, custom light included (no fixed white slab)", async ({ page }) => {
   // The bug: the light syntax sheet's block rule (.theme-light-scoped .chroma,
   // specificity 0,2,0) outranked the theme-driven `.md pre { background:
   // var(--code-bg) }` (0,1,1), so EVERY light theme painted its chat code
   // blocks #ffffff — a white slab on cream/paper themes. Dark themes were
   // token-driven all along (the dark sheet's `.chroma` rule is unscoped and
   // loses), which is the mechanism light must match.
+  // 16 live theme switches on the serial shared backend: budget the matrix.
+  test.setTimeout(120_000);
   await page.goto(projectUrl("/"));
   await page.getByRole("button", { name: /Demo session/ }).click();
   // See the test above: Deferred occlusion-virtualizes rows, so surface m2
@@ -207,31 +286,34 @@ test("markdown code block background follows the theme's --code-bg in light them
   // DARK (default boot): the mechanism light must match.
   await assertBlockFollowsCodeBg("dark");
 
-  // LIGHT matrix — switched LIVE through the real ThemePicker (no reload; the
-  // already-rendered block must restyle in place). Covers a neutral light
-  // theme, the cream/paper family, and e-ink (a light theme that carries the
-  // light marker too).
+  // LIGHT matrix — EVERY light theme in the catalog (derived: LIGHT_THEMES)
+  // plus the custom theme in light mode (its real editor), switched LIVE
+  // through the real ThemePicker (no reload; the already-rendered block must
+  // restyle in place). Neutral, cream/paper, e-ink and custom alike: the
+  // custom theme declares no --code-bg, so it resolves the light-scoped
+  // default — the case a hand-picked theme list used to skip.
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
-  const LIGHT_THEMES = ["Light", "Shire (light)", "Paper", "Paper Color", "Rosé Pine Dawn", "Flexoki Light", "Gruvbox Material Light", "E Ink"];
-  for (const name of LIGHT_THEMES) {
-    await dialog.locator(`[role="option"][title="${name}"]`).click();
-    await expect(page.locator("html")).toHaveClass(/theme-light-scoped/);
+  for (const theme of LIGHT_MATRIX) {
+    await useMatrixTheme(page, dialog, theme);
 
     // Token-driven (the mechanism) …
-    const bg = await assertBlockFollowsCodeBg(name);
+    const bg = await assertBlockFollowsCodeBg(theme.name);
     // … and the token is a readable LIGHT surface: the light syntax sheet's
     // token colors are dark, so a dark --code-bg (e.g. a light theme that
     // never declared one inheriting the dark base default) would render
     // unreadable code. Sum > 600 rules out the dark base default (#161b22 ≈ 81).
-    expect(channelSum(bg), `${name}: --code-bg must be a light surface`).toBeGreaterThan(600);
+    expect(channelSum(bg), `${theme.name}: --code-bg must be a light surface`).toBeGreaterThan(600);
     const token = block.locator(".k, .kd, .kr").first();
-    expect(channelSum(await token.evaluate((el) => getComputedStyle(el).color)), `${name}: keyword readable`).toBeLessThan(500);
+    expect(
+      channelSum(await token.evaluate((el) => getComputedStyle(el).color)),
+      `${theme.name}: keyword readable`,
+    ).toBeLessThan(500);
   }
 
   // Back to dark: still token-driven (dark rendering is unchanged by the fix).
-  await dialog.locator('[role="option"][title="Dark"]').click();
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
   await expect(page.locator("html")).not.toHaveClass(/theme-light-scoped/);
   await assertBlockFollowsCodeBg("dark (restored)");
 });
@@ -274,7 +356,7 @@ async function declaredToken(page: import("@playwright/test").Page, themeId: str
   );
 }
 
-test("--code-surface resolves to a light surface in every light theme (diff/tool surfaces are not dark slabs)", async ({ page }) => {
+test("--code-surface resolves to a light surface in every light theme, custom light included (diff/tool surfaces are not dark slabs)", async ({ page }) => {
   // The bug — the --code-surface sibling of the test above. --code-surface's
   // base :root default is the DARK surface, and the light themes that declare
   // no --code-surface of their own (rose-pine-dawn, solarized-light,
@@ -283,6 +365,8 @@ test("--code-surface resolves to a light surface in every light theme (diff/tool
   // update / health surfaces) painted a near-black slab under the light
   // themes' dark text. Dark themes were token-driven all along and must not
   // change.
+  // 16 live theme switches on the serial shared backend: budget the matrix.
+  test.setTimeout(120_000);
   await page.goto(projectUrl("/"));
   // Real consumer: the Changes view's diff container (.vh-diff — the chat-diff
   // / git-pane surface, legacy/70-composer-diff-git.css:
@@ -294,7 +378,6 @@ test("--code-surface resolves to a light surface in every light theme (diff/tool
   const diff = page.locator(".vh-diff").first();
   await expect(diff).toBeVisible();
 
-  const htmlClasses = () => page.evaluate(() => Array.from(document.documentElement.classList));
   // The contract, per theme:
   //   (a) the resolved --code-surface is LIGHT on light themes (and dark on
   //       dark ones) — channels near white; the dark base default (#0b0f14)
@@ -334,36 +417,274 @@ test("--code-surface resolves to a light surface in every light theme (diff/tool
   // DARK sanity through the picker: a dark theme that declares NO
   // --code-surface still resolves the dark base default — the light-scoped
   // default must not leak into dark themes (they never carry the marker).
-  await dialog.locator('[role="option"][title="Ayu Mirage"]').click();
-  await expect.poll(htmlClasses, { message: "Ayu Mirage: html classes" }).toContain("theme-ayu");
-  expect(await htmlClasses()).not.toContain("theme-light-scoped");
-  await assertSurface("Ayu Mirage (declares no --code-surface)", "ayu", false);
+  const AYU = THEMES.find((t) => t.id === "ayu")!;
+  await dialog.locator(`[role="option"][title="${AYU.name}"]`).click();
+  await expect.poll(() => htmlClasses(page), { message: `${AYU.name}: html classes` }).toContain(`theme-${AYU.id}`);
+  expect(await htmlClasses(page)).not.toContain("theme-light-scoped");
+  await assertSurface(`${AYU.name} (declares no --code-surface)`, "ayu", false);
 
-  // LIGHT matrix — switched LIVE through the real ThemePicker (no reload; the
-  // already-rendered surface must restyle in place). The first three declare
-  // no --code-surface: they are the bug. The controls declare it — `Light`
-  // pins it to its --bg-2 value (NOT the light-scoped default's --bg
-  // relation, so it proves the explicit value wins), Flexoki Light and E Ink
-  // pin it to their page surface.
-  const LIGHT_THEMES: [string, string][] = [
-    ["Rosé Pine Dawn", "rose-pine-dawn"],
-    ["Solarized (light)", "solarized-light"],
-    ["Catppuccin Latte", "catppuccin-latte"],
-    ["Light", "light"],
-    ["Flexoki Light", "flexoki-light"],
-    ["E Ink", "eink"],
-  ];
-  for (const [name, id] of LIGHT_THEMES) {
-    await dialog.locator(`[role="option"][title="${name}"]`).click();
-    await expect.poll(htmlClasses, { message: `${name}: html classes` }).toContain(`theme-${id}`);
-    await expect.poll(htmlClasses, { message: `${name}: light marker` }).toContain("theme-light-scoped");
-    await assertSurface(name, id, true);
+  // LIGHT matrix — EVERY light theme in the catalog (derived: LIGHT_THEMES)
+  // plus the custom theme in light mode (its real editor), switched LIVE
+  // through the real ThemePicker (no reload; the already-rendered surface must
+  // restyle in place). The three that declare no --code-surface (Rosé Pine
+  // Dawn, Solarized, Latte) were the bug; the custom theme is the case a
+  // hand-picked list never reached — no stylesheet block, so it resolves the
+  // light-scoped default. The controls declare it: `Light` pins it to its
+  // --bg-2 value (NOT the light-scoped default's --bg relation, so it proves
+  // the explicit value wins), Flexoki Light and E Ink pin it to their page
+  // surface.
+  for (const theme of LIGHT_MATRIX) {
+    await useMatrixTheme(page, dialog, theme);
+    await assertSurface(theme.name, theme.id, true);
   }
 
   // Back to dark: still token-driven with the theme's own value (dark
   // rendering is unchanged by the fix).
-  await dialog.locator('[role="option"][title="Dark"]').click();
-  await expect.poll(htmlClasses, { message: "dark (restored): html classes" }).toContain("theme-dark");
-  expect(await htmlClasses()).not.toContain("theme-light-scoped");
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
+  expect(await htmlClasses(page)).not.toContain("theme-light-scoped");
   await assertSurface("dark (restored)", "dark", false);
+});
+
+// ---------------------------------------------------------------------------
+// Contrast floors (WCAG 2.x) for text painted on --code-surface in light themes
+// ---------------------------------------------------------------------------
+
+// The status TEXT tokens — the readable siblings of the mid-tones (--ok,
+// --warn, --info, --danger are dots, badges, fills and borders; text uses the
+// -fg forms, as --danger-fg already did).
+const STATUS_TEXT_TOKENS = ["--ok-fg", "--warn-fg", "--info-fg", "--danger-fg"];
+
+// WCAG 2.x contrast ratio of a real element's text against the background it
+// actually paints on: its own background, else the nearest ancestor's (first
+// non-transparent). Computed colors are sRGB `rgb()` / `rgba()` — or
+// `color(srgb …)` for color-mix() results. Ratios are computed IN-PAGE from
+// computed styles; no palette value is hardcoded here.
+async function textContrast(page: Page, selector: string): Promise<{ color: string; background: string; ratio: number }> {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) throw new Error(`textContrast: no element matches ${sel}`);
+    const channels = (c: string): number[] => {
+      const m = c.match(/[\d.]+/g) || [];
+      // color(srgb r g b) reports fractions; rgb()/rgba() report 0–255.
+      return m.slice(0, 3).map((v) => (/^color\(srgb/i.test(c) ? Number(v) * 255 : Number(v)));
+    };
+    const luminance = (rgb: number[]) => {
+      const f = (v: number) => {
+        v /= 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+    };
+    let background = "rgb(255, 255, 255)"; // canvas fallback
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const c = getComputedStyle(e).backgroundColor;
+      if (c !== "transparent" && !/rgba\([^)]*,\s*0\s*\)$/.test(c)) {
+        background = c;
+        break;
+      }
+    }
+    const color = getComputedStyle(el).color;
+    const [hi, lo] = [luminance(channels(color)), luminance(channels(background))].sort((a, b) => b - a);
+    return { color, background, ratio: (hi + 0.05) / (lo + 0.05) };
+  }, selector);
+}
+
+// The value each custom property resolves to on <html> (computed = specified,
+// var()-substituted); "" when the cascade defines nothing for it.
+const resolveTokens = (page: Page, tokens: string[]) =>
+  page.evaluate((ts) => {
+    const cs = getComputedStyle(document.documentElement);
+    return Object.fromEntries(ts.map((t) => [t, cs.getPropertyValue(t).trim()]));
+  }, tokens);
+
+// Probe: the computed `color` a token resolves to on this page (the
+// probeBackground idiom) — lets a consumer's computed color be compared with
+// its token's without hardcoding a palette value.
+const probeTextColor = (page: Page, token: string) =>
+  page.evaluate((t) => {
+    const el = document.createElement("div");
+    el.style.cssText = `color: var(${t});position:fixed;left:-9999px;top:-9999px;`;
+    document.body.appendChild(el);
+    const v = getComputedStyle(el).color;
+    el.remove();
+    return v;
+  }, token);
+
+// Drives the REAL two-state restart flow — Settings ⋮ → Server admin →
+// Restart → Restart OpenCode — and returns the ok / err result-line
+// contrasts. Its dialog is modal, so Settings must be closed before this
+// runs. The POST is intercepted (`status.code` is read per request): the
+// shared fixture backend must never really be restarted. 200 renders the ok
+// line, 501 the .err line; the "Restart OpenCode…" entry button re-opens the
+// confirm step for the second state.
+async function restartResultContrasts(page: Page, status: { code: number }) {
+  await page.getByRole("button", { name: "Settings" }).click({ button: "right" });
+  const admin = page.getByRole("dialog", { name: "Server admin" });
+  await admin.getByRole("button", { name: /^Restart$/ }).click();
+  const dlg = page.getByRole("dialog", { name: "Restart OpenCode" });
+  await expect(dlg).toBeVisible();
+
+  status.code = 200;
+  await dlg.getByRole("button", { name: "Restart OpenCode", exact: true }).click();
+  await expect(page.locator(".ocu-restart-result:not(.err)")).toBeVisible();
+  const ok = await textContrast(page, ".ocu-restart-result:not(.err)");
+
+  status.code = 501;
+  await dlg.getByRole("button", { name: /Restart OpenCode…/ }).click();
+  await dlg.getByRole("button", { name: "Restart OpenCode", exact: true }).click();
+  await expect(page.locator(".ocu-restart-result.err")).toBeVisible();
+  const err = await textContrast(page, ".ocu-restart-result.err");
+
+  await dlg.getByRole("button", { name: "Close" }).click();
+  await expect(dlg).toBeHidden();
+  return { ok, err };
+}
+
+test("--code-surface text contrast: status text ≥ 4.5:1 in every light theme (custom light included), dim text ≥ 3:1 in every catalog light theme — no ledger, no exceptions", async ({ page }) => {
+  // The bug: `.ocu-restart-result` colored its status line with the status
+  // MID-TONES (--ok / --danger) and `.msg-inspect` used --fg-dim. Light themes
+  // inherited the dark-mode mid-tones (≈2.1–3.4:1 on their light surfaces)
+  // and four themes declared a --fg-dim that measured ≈2.5–2.8:1 (Solarized
+  // Light, Catppuccin Latte, One Light, Ayu Light). The fix: dedicated status
+  // text tokens with light defaults, and a palette-faithful --fg-dim in those
+  // four themes.
+  //
+  // Floors, measured on the REAL elements after a REAL picker click:
+  //   .ocu-restart-result (ok and err) ≥ 4.5:1 in every light theme and in a
+  //     representative custom light theme;
+  //   .msg-inspect ≥ 3:1 in EVERY catalog light theme — no ledger, no
+  //     exceptions. The custom theme's dim color is user-chosen: no floor
+  //     there, only the structural check that its status text tokens resolve
+  //     to the light defaults, not the dark ones.
+  //
+  // 16 themes × (a Settings pick + the two-state restart flow) on the serial
+  // shared backend: budget the whole matrix, not the 30s per-test default.
+  test.setTimeout(240_000);
+
+  // The restart POST is intercepted — the shared fixture backend must never
+  // really be restarted: 200 renders the ok line, 501 the .err line.
+  const restartStatus = { code: 200 };
+  await page.route("**/vh/restart-opencode", (route) =>
+    route.fulfill({ status: restartStatus.code, contentType: "text/plain", body: "" }),
+  );
+
+  // The real .msg-inspect consumer: Inspect on the first assistant message
+  // (the idiom features2.spec.ts uses).
+  await page.goto(projectUrl("/"));
+  await page.getByRole("button", { name: /Demo session/ }).click();
+  const firstMsg = page.locator(".msg.assistant").first();
+  await firstMsg.evaluate((el) => el.scrollIntoView());
+  await firstMsg.hover();
+  await firstMsg.getByRole("button", { name: "Inspect" }).click();
+  const inspect = page.locator(".msg-inspect").first();
+  await expect(inspect).toBeAttached();
+
+  // DARK (default boot): the new status text tokens ARE the dark mid-tones
+  // (no light default leaks into a dark theme), and --danger-fg is defined.
+  // Soft, like the matrix assertions below: one run reports every offender.
+  const darkText = await resolveTokens(page, STATUS_TEXT_TOKENS);
+  const darkStatus = await resolveTokens(page, ["--ok", "--warn", "--info"]);
+  expect.soft([darkText["--ok-fg"], darkText["--warn-fg"], darkText["--info-fg"]]).toEqual(Object.values(darkStatus));
+  expect.soft(darkText["--danger-fg"]).not.toBe("");
+
+  // The real .ocu-restart-result consumer (restartResultContrasts above).
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+
+  // Soft assertions: one run reports EVERY offending theme, not just the first.
+  let lightDefaults: Record<string, string> | null = null;
+  for (const theme of LIGHT_MATRIX) {
+    await useMatrixTheme(page, dialog, theme);
+    // The inheriting catalog light theme the custom theme is compared against.
+    if (theme.id === "light") lightDefaults = await resolveTokens(page, STATUS_TEXT_TOKENS);
+
+    // (1) `.msg-inspect` — dim text on --code-surface. The chat stays mounted
+    // behind the Settings dialog, so the real element is measurable here.
+    // Every catalog light theme clears the 3:1 floor — no ledger, no
+    // exceptions. (The custom theme's dim color is user-chosen: no floor.)
+    if (!theme.custom) {
+      const dim = await textContrast(page, ".msg-inspect");
+      expect.soft(dim.ratio, `${theme.name}: .msg-inspect contrast (${dim.color} on ${dim.background})`).toBeGreaterThanOrEqual(3);
+    }
+
+    // (2) `.ocu-restart-result` — status text on --code-surface, both states.
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+    const restart = await restartResultContrasts(page, restartStatus);
+    for (const [state, c] of [["ok", restart.ok], ["err", restart.err]] as const) {
+      expect.soft(
+        c.ratio,
+        `${theme.name}: .ocu-restart-result (${state}) contrast (${c.color} on ${c.background})`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // Custom light: STRUCTURAL guarantee for the tokens — they resolve to the
+    // light defaults (what the inheriting catalog light theme resolves), not
+    // to the dark values captured at boot.
+    if (theme.custom) {
+      const customText = await resolveTokens(page, STATUS_TEXT_TOKENS);
+      expect(lightDefaults, "the catalog light theme was visited before the custom one").not.toBeNull();
+      expect.soft(customText).toEqual(lightDefaults);
+      for (const [token, dark] of Object.entries(darkText)) {
+        expect.soft(customText[token], `${theme.name} (light): ${token} must not resolve to the dark value`).not.toBe(dark);
+      }
+    }
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(dialog).toBeVisible();
+  }
+
+  // Back to dark: the status text tokens are the dark mid-tones again.
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
+  expect(await resolveTokens(page, STATUS_TEXT_TOKENS)).toEqual(darkText);
+});
+
+// The representative dark set the fix must leave untouched: the default theme
+// (a late `:root.theme-dark` refinement recolors it), OLED black, Ayu, Tokyo
+// Night and the high-contrast theme.
+const DARK_REPRESENTATIVE = ["dark", "oled", "ayu", "tokyonight", "hc"];
+
+test("dark themes keep their mid-tone status text on --code-surface (the status text tokens change light themes only)", async ({ page }) => {
+  // The counterpart of the light matrix above. Dark themes never carry the
+  // light marker, so the status text tokens resolve to their base defaults —
+  // the mid-tones — and `.ocu-restart-result` must keep painting the exact
+  // --ok / --danger colors it painted before the tokens existed. The light
+  // matrix cannot see a regression here: switching the err line to --danger-fg
+  // unconditionally passes every light floor and recolors every dark theme
+  // (its dark default is a light pink, not --danger).
+  test.setTimeout(120_000);
+  const restartStatus = { code: 200 };
+  await page.route("**/vh/restart-opencode", (route) =>
+    route.fulfill({ status: restartStatus.code, contentType: "text/plain", body: "" }),
+  );
+
+  await page.goto(projectUrl("/"));
+  await page.getByRole("button", { name: /Demo session/ }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+
+  for (const id of DARK_REPRESENTATIVE) {
+    const theme = THEMES.find((t) => t.id === id)!;
+    await pickTheme(page, dialog, { id, name: theme.name });
+    expect(await htmlClasses(page), `${theme.name}: no light marker`).not.toContain("theme-light-scoped");
+
+    // Tokens: the text forms ARE the mid-tones in a dark theme.
+    const mid = await resolveTokens(page, ["--ok", "--warn", "--info"]);
+    const text = await resolveTokens(page, ["--ok-fg", "--warn-fg", "--info-fg"]);
+    expect.soft([text["--ok-fg"], text["--warn-fg"], text["--info-fg"]], `${theme.name}: status text tokens`).toEqual(Object.values(mid));
+
+    // Consumer: both result states keep the mid-tone, on --code-surface.
+    const [okMid, dangerMid] = [await probeTextColor(page, "--ok"), await probeTextColor(page, "--danger")];
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+    const restart = await restartResultContrasts(page, restartStatus);
+    expect.soft(restart.ok.color, `${theme.name}: .ocu-restart-result (ok) keeps the --ok mid-tone`).toBe(okMid);
+    expect.soft(restart.err.color, `${theme.name}: .ocu-restart-result (err) keeps the --danger mid-tone`).toBe(dangerMid);
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
 });

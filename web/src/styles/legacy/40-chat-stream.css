@@ -317,8 +317,11 @@
    theme-driven rule above (0,1,1) and painted every light theme's blocks
    #ffffff — a white slab on cream/paper themes. The dark sheet's `.chroma`
    rule is unscoped and loses, so dark blocks already follow --code-bg; this
-   restores the same winner in light themes (0,3,1). Markdown blocks only:
-   the CodeView file viewer owns its own `.code-content .chroma` background. */
+    restores the same winner in light themes (0,3,1). Markdown blocks only:
+    the selector is scoped to `.md`, and the CodeView file viewer mounts
+    outside `.md` (StandaloneCode.tsx renders it as its own component tree),
+    so this rule never matches it and its own `.code-content .chroma`
+    background is untouched. */
 :root.theme-light-scoped .md pre { background: var(--code-bg); }
 /* Pre inside a .code-block wrapper drops its own margin (the wrapper owns it). */
 .md .code-block > pre { margin: 0; }
