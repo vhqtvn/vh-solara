@@ -1429,7 +1429,8 @@ export async function iframeSrcs(page: Page): Promise<string[]> {
   );
 }
 
-// Host-theme persistence contract — single-sourced from host-web/src/theme.ts
-// (LS_KEY + the {v:1,data} envelope written by setHostTheme/persistSignal).
-export { LS_KEY } from "../../src/theme";
+// Host-theme contract — single-sourced from host-web/src/theme.ts (LS_KEY, the
+// {v:1,data} envelope written by setHostTheme/persistSignal, and HOST_THEMES —
+// the offerable set the picker renders, so no spec hand-counts the catalog).
+export { HOST_THEMES, LS_KEY } from "../../src/theme";
 export const hostThemeEnvelope = (id: string) => JSON.stringify({ v: 1, data: id });

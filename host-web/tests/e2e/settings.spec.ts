@@ -388,9 +388,12 @@ test.describe("settings popover", () => {
     const grid = page.locator('[data-testid="theme-grid"]');
     await expect(grid).toBeVisible();
     // The host offers the curated catalog ONLY — no "Custom…" (the SPA's
-    // user-built theme is deliberately not host-offerable in v1).
+    // user-built theme is deliberately not host-offerable in v1) — and ALL of
+    // the rest: the count is the catalog's own (HOST_THEMES), never a
+    // hand-synced literal, so a theme that enters the catalog cannot go
+    // un-offered unnoticed.
     await expect(page.locator('[data-testid="theme-custom"]')).toHaveCount(0);
-    await expect(grid.locator('[role="option"]')).toHaveCount(48);
+    await expect(grid.locator('[role="option"]')).toHaveCount(H.HOST_THEMES.length);
 
     // Pick a LIGHT theme: theme class + light marker + color-scheme flip +
     // the pane surface (body bg) painted from the theme palette.

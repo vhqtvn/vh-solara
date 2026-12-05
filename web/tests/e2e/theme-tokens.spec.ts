@@ -573,7 +573,7 @@ test("paper themes: --danger-fg serves flat danger text (ink / darkened rust), n
   const paperFg = await probeColor(page, "color: var(--danger-fg)");
   expect(paperFg).toBe(await probeColor(page, "color: var(--danger)"));
   expect(paperFg).not.toBe("rgb(255, 255, 255)");
-  expect(paperFg).not.toBe("rgb(207, 34, 46)"); // the light-scoped #cf222e
+  expect(paperFg).not.toBe("rgb(182, 35, 51)"); // the light-scoped #b62333
 
   // ---- Paper Colour: flat danger text is the danger rust DARKENED (30%
   //      toward black) — distinct from both the raw rust and white. ----
