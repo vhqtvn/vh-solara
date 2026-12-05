@@ -24,6 +24,9 @@
 // numbering, explicit token buckets, and the ROW elapsed rendered once on the
 // row's last step marker. The elapsed tail's tooltip comes ONLY from
 // assistantRun.elapsedTailTitle (ARG-15).
+// The row's prose landmark — the `Response` caption before the row's first
+// text when that text answers activity — is decided here too (proseLandmarkId
+// below, S3a).
 //
 // ChatView renders MessageParts INSIDE its outer <For> (one per message row);
 // this extraction does not change that — the `.msg[data-mid]` wrapper, gestures,
@@ -46,6 +49,7 @@ import {
   type StepLabelContext,
   type StepTail,
 } from "./assistantRun";
+import styles from "./MessageParts.module.css";
 
 export type RenderItem = { kind: "part"; part: any; key: string } | { kind: "activity"; parts: any[]; key: string };
 
@@ -186,6 +190,31 @@ export function MessageParts(props: {
     return (part: any): StepTail | undefined =>
       tail && carrier !== null && part.id === carrier ? { text: tail, title: elapsedTailTitle(tail) } : undefined;
   });
+  // The prose landmark (S3a — docs/ai/chat-activity-grouping.md, ARG-17): the
+  // id of the row's FIRST text part when that text is the model's answer to
+  // activity rather than the row's opening. It is labelled iff
+  //   - this is a continuation row (`slot.index > 0`: the row exists only
+  //     because the model continued after a tool round-trip), OR
+  //   - an activity group precedes that text in this row.
+  // A plain answer (`step-start, text, step-finish`), a lone inline Thinking
+  // followed by text, and a head row whose text opens the row stay unlabelled.
+  // Looks BACKWARD only, over the text's predecessors in `items()`: appending
+  // a part can never add, move or remove the landmark (a `tool → text → tool →
+  // text` row labels its first text alone — a known limit, pinned). At most
+  // one landmark per row. It also reads the run slot, so an older-row prepend
+  // that turns a head row into a continuation row adds the landmark ONCE, to
+  // text that is already mounted — a one-time insert, never a toggle. The
+  // render puts an inert SIBLING before the existing PartView, never a
+  // wrapper: the `.md` host, the stream engine and the caret are untouched.
+  const proseLandmarkId = createMemo<string | null>(() => {
+    const continuation = run().slot.index > 0;
+    let activityBefore = false;
+    for (const it of items()) {
+      if (it.kind === "activity") activityBefore = true;
+      else if (it.part?.type === "text") return continuation || activityBefore ? it.part.id : null;
+    }
+    return null;
+  });
   // The row's first activity group hosts the run's in-flow control (single-row
   // runs); every later group is headless under the same control.
   const firstActivityKey = createMemo(() => {
@@ -251,13 +280,25 @@ export function MessageParts(props: {
               stepTail={stepTailFor()}
             />
           ) : (
-            <PartView
-              part={it.part}
-              settled={settled()}
-              tail={it.part.id === tailId()}
-              stepLabel={isStepPart(it.part) ? stepLabelFor()(it.part) : undefined}
-              stepTail={isStepPart(it.part) ? stepTailFor()(it.part) : undefined}
-            />
+            <>
+              {/* The prose landmark: an inert sibling immediately before the
+                  row's landmark text part (never a wrapper). At most one per
+                  row; nothing else about the part changes. */}
+              <Show when={it.part?.type === "text" && it.part.id === proseLandmarkId()}>
+                <div
+                  class={styles.proseLandmark}
+                  data-prose-landmark=""
+                  aria-hidden="true"
+                >Response</div>
+              </Show>
+              <PartView
+                part={it.part}
+                settled={settled()}
+                tail={it.part.id === tailId()}
+                stepLabel={isStepPart(it.part) ? stepLabelFor()(it.part) : undefined}
+                stepTail={isStepPart(it.part) ? stepTailFor()(it.part) : undefined}
+              />
+            </>
           )
         }
       </For>

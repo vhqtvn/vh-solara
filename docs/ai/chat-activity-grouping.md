@@ -2,12 +2,15 @@
 
 Durable guidance for the chat transcript's **assistant-run grouping** (one
 Assistant block + one shared Activity disclosure for the assistant rows of one
-logical turn) and the **Step chips** (explicit token buckets + the row elapsed).
+logical turn), the **Step chips** (explicit token buckets + the row elapsed)
+and the **prose landmark** (the `RESPONSE` caption that marks the step →
+message transition).
 
 - Code: `web/src/components/chat/assistantRun.ts` (pure policy — the ONLY
   run-membership authority and the ONLY Step-chip wording source, tooltip
   included),
-  `chat/MessageParts.tsx`, `chat/MessageRow.tsx`, `Part.tsx`, `ChatView.tsx`.
+  `chat/MessageParts.tsx` (+ `chat/MessageParts.module.css`, the prose
+  landmark's one rule), `chat/MessageRow.tsx`, `Part.tsx`, `ChatView.tsx`.
 - Tests: `web/tests/unit/assistantRun.test.ts` (pure policy),
   `web/tests/unit/ChatViewAssistantRun.test.tsx` (mounted DOM contract),
   `web/tests/e2e/assistant-run.spec.ts` (real browser: the shared toggle, and
@@ -148,7 +151,9 @@ ASSISTANT @build model time cost ⓘ [copy inspect fork]   ← ONE head (the hea
 │ Thinking                                                │ continuation row's group
 │ ● Compress compress                                 0.6s │ (no head chrome)
 │ Step 2 · in 900 · out 120 · … · elapsed 1s             ┘
-                                         [copy inspect fork] ← the continuation row's OWN actions
+RESPONSE                                                   ← the prose landmark: once per row, right before the prose
+Here is what I found …                                     ← the continuation row's prose
+                                          [copy inspect fork] ← the continuation row's OWN actions
 ```
 
 The finish line's `elapsed X` tail carries the tooltip `message elapsed` on
@@ -189,17 +194,50 @@ Thinking, lone Step chips) — identical to the pre-grouping shape for
 tool/reasoning-only inputs. Keys stay compositions of part ids (the streaming
 key-stability invariant `groupParts.test.ts` pins).
 
-Consequences for the common row shapes:
+Consequences for the common row shapes (the last column is the prose
+landmark — the rule is below the table):
 
-| Row parts | Renders |
-|---|---|
-| `step-start, reasoning, tool, step-finish` | ONE activity group (chips inside the shared disclosure) |
-| `step-start, reasoning, step-finish` (think, then answer) | all inline — unchanged |
-| `step-start, text, step-finish` (plain answer) | inline chips around the prose — unchanged |
-| `step-start, text, tool, step-finish` | inline start chip → prose → ONE activity group (tool + finish chip inside) |
+| Row parts | Renders | Prose landmark |
+|---|---|---|
+| `step-start, reasoning, tool, step-finish` | ONE activity group (chips inside the shared disclosure) | — (no prose) |
+| `step-start, reasoning, step-finish` (think, then answer) | all inline — unchanged | — (no prose) |
+| `step-start, text, step-finish` (plain answer) | inline chips around the prose — unchanged | only on a continuation row |
+| `step-start, text, tool, step-finish` | inline start chip → prose → ONE activity group (tool + finish chip inside) | none — the prose opens the row |
 
 Step chips are bookkeeping markers, not activity: the control's badge counts
 tools + reasoning only.
+
+**The prose landmark.** One logical turn often ends in several prose blocks,
+and every row of a run carries its own Step chips, so the step → message
+transition was easy to miss: a Step bookend and the prose under it read as one
+more chip line. The row's **first** text part therefore gets a `RESPONSE`
+caption (never "Final") when that text is the model's answer to activity
+rather than the row's opening:
+
+> landmark = the row is a continuation row (`run().slot.index > 0` — it exists
+> only because the model continued after a tool round-trip), **or** an activity
+> group precedes that text in the row.
+
+- At most one per row. `tool → text → tool → text` labels its first text
+  alone — a known limit, pinned below.
+- A plain answer (`step-start, text, step-finish`) on a head or standalone
+  row, a lone inline `Thinking` followed by text, and a head row whose text
+  opens the row stay unlabelled.
+- The caption is an inert **sibling** (`[data-prose-landmark]`, `aria-hidden`,
+  no role, nothing focusable) rendered immediately before the existing
+  `PartView` — never a wrapper: the `.md` host, the stream engine and the
+  caret are untouched, and `groupParts` membership, keys and order are
+  unchanged. Copy and inspect are not affected (nothing scrapes `.msg-parts` /
+  `.md`).
+- The decision looks **backward only**, so appending a part can never add,
+  move or remove the landmark. The rule is an iff, not a latch: it also reads
+  the run slot, so an older-row prepend that turns a head row into a
+  continuation row adds the landmark once to text that is already mounted, and
+  a head removal that makes that row the head again takes it back — each a
+  one-time change of the row's position, never a toggle under append.
+- Look: uppercase, weight 600 and letter-spacing carry the caption, not
+  colour, so it reads in the e-ink themes too. The rule lives in
+  `web/src/components/chat/MessageParts.module.css`.
 
 **Presentation — Step bookends.** A Step marker is a *bookend*, not a box.
 Wherever it renders — inside the rail, or inline outside it — it is a
@@ -267,7 +305,8 @@ unknown markers keep the boxed chip. The rules live in
   - a turn split into several runs: each run gets its own control by the two
     rules above, and every one of them drives the turn's ONE state.
 - Hooks for tests / inspection: `[data-activity-head]` (+ `aria-expanded`),
-  `[data-activity]` on each group, `data-run-pos` on rows. CSS-module class
+  `[data-activity]` on each group, `data-run-pos` on rows,
+  `[data-prose-landmark]` on a labelled row's caption. CSS-module class
   names are hashed in the built SPA — do not select on them.
 
 ## Step chips — what the metrics mean
@@ -400,12 +439,13 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 | ARG-8 | the control stays reachable when the head row is Deferred or has no activity group | `ChatViewAssistantRun.test.tsx` (obligation e) |
 | ARG-9 | per-message copy / inspect / fork and the inspect panel stay per row | `ChatViewAssistantRun.test.tsx`; `ChatViewCopyGestureEdge` / `ChatViewCopyHold` (byte-unchanged) |
 | ARG-10 | `groupParts` keys stay part-id compositions (streaming stability) | `groupParts.test.ts` |
-| ARG-11 | no `mask-image` / `backdrop-filter` / `contain` on the chat surface; CSS only in co-located modules | by inspection (`Part.module.css`, `chat/MessageRow.module.css`); AGENTS.md web-perf rules |
+| ARG-11 | no `mask-image` / `backdrop-filter` / `contain` on the chat surface; CSS only in co-located modules | by inspection (`Part.module.css`, `chat/MessageRow.module.css`, `chat/MessageParts.module.css`); AGENTS.md web-perf rules |
 | ARG-12 | Go stays a raw pass-through; the fixture seed is purely additive | `pkg/fixtures/opencode_run_grouping_test.go` |
 | ARG-13 | the real shared toggle collapses / expands BOTH rows' activity (real browser outcome) | `assistant-run.spec.ts` (lane 6) |
-| ARG-14 | ONE row with several activity stretches keeps ONE control for the whole row: every stretch discloses together, the prose between them stays visible and in place, the badge counts the whole row | `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches") |
+| ARG-14 | ONE row with several activity stretches keeps ONE control for the whole row: every stretch discloses together, the prose between them stays visible and in place, the badge counts the whole row | `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches"). Since S3a that row's prose carries the prose landmark (an activity group precedes it — ARG-17); the prose still stays visible and in place |
 | ARG-15 | the elapsed tail's TOOLTIP: the tail is the only wrapped part of a Step chip — an inert, class-less `span` that carries the scope on the app's own tooltip carrier, `data-tip` (`web/src/components/Tooltip.tsx`; never a non-empty native `title`): `message elapsed` settled / `message running` in flight (`assistantRun.elapsedTailTitle`, its only source; never empty, never the visible text) — present ONLY on the row's elapsed carrier (which may be a `step-start`: an unpaired start in an in-flight row). PARENT-TITLE BLOCK: the tail's native `title` is present and empty (`title=""`), so the marker root's own non-empty `title` (the whole label, INV-7) does not show over the app's bubble when the tail is hovered; `data-kind` is unchanged. The block is asserted structurally only (a native tooltip is browser UI that no headless run can observe). The tail gets no class, no `tabindex` and no `aria-label`, so it has no keyboard-reachable tooltip and exposes nothing to a screen reader (pointer hover on a hover-capable device, or the `?` inspector on touch); no CSS targets the span | `assistantRun.test.ts` (`elapsedTailTitle`); `ChatViewAssistantRun.test.tsx` (the carrier's tail span, its `data-tip` and its empty `title`, settled and in flight; a `step-start` carrier; the non-carrier with no span; the tail following its label when the row settles); `assistant-run.spec.ts` (`expectTailTooltip` — the structure; `expectTailTipOnHover` — a real `hover()` shows the app's bubble, default desktop context) |
-| ARG-16 | label columns align: inside an Activity group, `Thinking`, every tool name and every Step label start at the same x; a Step marker is a borderless caption (in the rail and inline) that shrinks to its content and wraps, never truncates; the rail is unchanged | `assistant-run.spec.ts` (`expectOneLabelColumn` — real layout, default desktop and 390px contexts; jsdom has no layout, so no unit test) |
+| ARG-16 | label columns align: inside an Activity group, `Thinking`, every tool name and every Step label start at the same x; a Step marker is a borderless caption (in the rail and inline) that shrinks to its content and wraps, never truncates; the rail is unchanged | `assistant-run.spec.ts`, and only for what it measures: `expectOneLabelColumn` — INSIDE an Activity group, the `left` of the Thinking label, the tool label and the Step labels agree within 1px (real layout, default desktop and 390px contexts; jsdom has no layout, so no unit test); `expectChipReadable` — a Step label is not clipped (a rail chip and the single-row inline finish chip). NOT automated — by inspection and the S2 BEFORE|AFTER frames only: the borderless caption, shrink-to-content, the inline column's position, and the unchanged rail |
+| ARG-17 | prose landmark: at most ONE inert `[data-prose-landmark]` caption (`RESPONSE`, `aria-hidden`, no role, nothing focusable) per row, a SIBLING immediately before the row's first text part — never a wrapper, the `.md` stays a direct child of `.msg-parts`; present iff the row is a continuation row (`slot.index > 0`) OR an activity group precedes that text; backward-looking, so an appended part never adds, moves or removes it and the labelled `.md` host is never re-created; a plain answer, a lone inline Thinking and a head row whose text opens the row stay unlabelled; an older-row prepend that turns a head row into a continuation row adds it once to already-mounted text, and a head removal takes it back | `ChatViewAssistantRun.test.tsx` ("prose landmark (S3a)", cases 1–9). jsdom has no layout: the caption's LOOK is not unit-tested — it is the BEFORE|AFTER frames' to judge, and adoption is an operator decision |
 
 ## Performance notes
 
@@ -425,6 +465,12 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
   only (border width, padding, gap, margin, font size, `align-self`) — no new
   tokens, shadows or motion. No mask / backdrop-filter / contain /
   content-visibility.
+- The prose landmark is one static text node per labelled row, and an
+  unlabelled row gains no node at all (the conditional renders nothing). The
+  landmark memo is O(items of the row) and re-evaluates only when `items()` or
+  the run slot changes — never per token, because it reads no part text. Its
+  one rule (`chat/MessageParts.module.css`) is layout and type only: margin,
+  font size, weight, letter-spacing, text transform and an existing token.
 
 ## Not in scope (deliberate)
 
@@ -432,3 +478,5 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 - No change to the header token basis, and no unification with the chip's.
 - No cross-step or per-run token totals.
 - No Go aggregator / store change.
+- No second landmark in a multi-prose row: `tool → text → tool → text` labels
+  its first text alone (the known limit under "The prose landmark").

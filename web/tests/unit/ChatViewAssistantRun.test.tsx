@@ -46,6 +46,7 @@ import {
   removeMessage,
   seedMessages,
   setupRowGlobals,
+  streamPart,
   teardownRowGlobals,
 } from "./_chatRowHarness";
 // Imported AFTER the harness so its import-time mocks are registered first
@@ -1272,5 +1273,235 @@ describe("assistant run — follow-up pins (P2-WEB-059)", () => {
     expectTailTooltip(tailEl(carrier), "message elapsed");
     expect(carrier?.getAttribute("title")).toBe("Step 2 · elapsed 1s");
     expect(carrier?.childElementCount).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S3a — the prose landmark (docs/ai/chat-activity-grouping.md, ARG-17).
+//
+// A `Response` caption labels the row's FIRST text part iff the row is a
+// continuation row (`run().slot.index > 0`) or an activity group precedes that
+// text in the row. It is an inert SIBLING rendered immediately before the
+// existing PartView — never a wrapper — so the `.md` host is never re-created.
+// The decision looks backward only: appending a part never adds, moves or
+// removes it. jsdom has no layout: these cases pin structure and node
+// identity, not the caption's look (the BEFORE|AFTER frames carry that).
+// ---------------------------------------------------------------------------
+describe("assistant run — prose landmark (S3a, ARG-17)", () => {
+  const landmarks = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>("[data-prose-landmark]"));
+  /** Every prose host of `root`, in DOM order (a text part's root is `.md`). */
+  const mds = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(".md"));
+  const partsOf = (r: HTMLElement) => r.querySelector<HTMLElement>(".msg-parts");
+  /** A plain-answer body: inline Step chips around one text part. */
+  const answerParts = (text: string) => ({
+    s: mkStepPart("s", "step-start"),
+    x: mkTextPart("x", text),
+    f: mkStepPart("f", "step-finish", { tokens: TOK_2 }),
+  });
+  /** The ONE inert caption of row `r`, with its contract, immediately before
+   *  the `mdIndex`-th prose host: a div carrying the fixed word, hidden from
+   *  assistive tech, no control semantics and nothing focusable; the caption
+   *  and the `.md` are both direct children of the row's `.msg-parts` (a
+   *  sibling, never a wrapper) with no element between them. */
+  function expectOneLandmarkBefore(r: HTMLElement, mdIndex: number) {
+    const marks = landmarks(r);
+    expect(marks.length).toBe(1);
+    const mark = marks[0];
+    expect(mark.tagName).toBe("DIV");
+    expect(mark.textContent?.trim()).toBe("Response");
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect(mark.getAttribute("role")).toBeNull();
+    expect(mark.getAttribute("tabindex")).toBeNull();
+    expect(mark.childElementCount).toBe(0);
+    const hosts = mds(r);
+    expect(hosts.length).toBeGreaterThan(mdIndex);
+    const md = hosts[mdIndex];
+    expect(mark.parentElement).toBe(partsOf(r));
+    expect(md.parentElement).toBe(partsOf(r));
+    expect(mark.nextElementSibling).toBe(md);
+    expect(md.previousElementSibling).toBe(mark);
+    return mark;
+  }
+  const kind = (el: Element | null) => el?.getAttribute("data-kind") ?? null;
+
+  it("[1] a continuation row [step-start, text, step-finish] after a tool row gets exactly one landmark, directly before the text — the tool row gets none", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: round("a1", "u1", "bash", TOK_1, 1000, 2000),
+      a2: mkAssistant("a2", ["s", "x", "f"], answerParts("The answer."), { parentID: "u1" }),
+    });
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a1", "a2"]);
+    expect(row(container, "a1").dataset.runPos).toBe("head");
+    const r2 = row(container, "a2");
+    expect(r2.dataset.runPos).toBe("continuation");
+    const mark = expectOneLandmarkBefore(r2, 0);
+    // The parts keep their order: the caption sits between the inline Step
+    // chips and the prose, telling "the step ended" from "here is the answer".
+    expect(kind(mark.previousElementSibling)).toBe("step-start");
+    expect(kind(mds(r2)[0].nextElementSibling)).toBe("step-finish");
+    expect(landmarks(row(container, "a1"))).toEqual([]);
+    expect(landmarks(row(container, "u1"))).toEqual([]);
+  });
+
+  it("[2] a plain single-row answer [step-start, text, step-finish] gets none", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, { u1: mkUser("u1"), a1: mkAssistant("a1", ["s", "x", "f"], answerParts("Plain answer."), { parentID: "u1" }) });
+    await flush();
+    const r = row(container, "a1");
+    expect(r.dataset.runPos).toBe("head");
+    expect(groups(r)).toEqual([]);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0].parentElement).toBe(partsOf(r));
+    expect(landmarks(r)).toEqual([]);
+  });
+
+  it("[3] [activity, text] in one row gets one — after the group, before the text", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant("a1", ["t1", "x"], { t1: mkToolPart("t1", "bash", "ls"), x: mkTextPart("x", "Done.") }, { parentID: "u1" }),
+    });
+    await flush();
+    const r = row(container, "a1");
+    expect(r.dataset.runPos).toBe("head");
+    expect(groups(r).length).toBe(1);
+    const mark = expectOneLandmarkBefore(r, 0);
+    expect(mark.previousElementSibling?.hasAttribute("data-activity")).toBe(true);
+  });
+
+  it("[4] [activity, text, activity, text] labels only the first text (the known limit)", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant(
+        "a1",
+        ["t1", "x1", "t2", "x2"],
+        { t1: mkToolPart("t1", "bash", "ls"), x1: mkTextPart("x1", "First prose."), t2: mkToolPart("t2", "read", "a.ts"), x2: mkTextPart("x2", "Second prose.") },
+        { parentID: "u1" },
+      ),
+    });
+    await flush();
+    const r = row(container, "a1");
+    expect(groups(r).length).toBe(2);
+    expect(mds(r).length).toBe(2);
+    const mark = expectOneLandmarkBefore(r, 0);
+    expect(mark.previousElementSibling).toBe(groups(r)[0]);
+    // The second prose follows a group too, but the caption is once per row.
+    expect(mds(r)[1].previousElementSibling).toBe(groups(r)[1]);
+    expect(landmarks(r).length).toBe(1);
+  });
+
+  it("[5] a lone inline Thinking then text gets none", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant("a1", ["r", "x"], { r: mkReasoningPart("r", "let me think"), x: mkTextPart("x", "The answer.") }, { parentID: "u1" }),
+    });
+    await flush();
+    const r = row(container, "a1");
+    expect(r.dataset.runPos).toBe("head");
+    expect(groups(r)).toEqual([]);
+    expect(mds(r).length).toBe(1);
+    expect(landmarks(r)).toEqual([]);
+  });
+
+  it("[6] a head row [text, activity] gets none — the text opens the row", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant("a1", ["x", "t1"], { x: mkTextPart("x", "Let me look."), t1: mkToolPart("t1", "bash", "ls") }, { parentID: "u1" }),
+    });
+    await flush();
+    const r = row(container, "a1");
+    expect(r.dataset.runPos).toBe("head");
+    expect(groups(r).length).toBe(1);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0].previousElementSibling).toBeNull();
+    expect(landmarks(r)).toEqual([]);
+  });
+
+  it("[7] streaming: text, then an appended tool keeps the same .md node (isSameNode) — no landmark, no row re-creation", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant("a1", ["x"], { x: mkTextPart("x", "Streaming") }, { parentID: "u1", time: { created: 5_000 } }),
+    });
+    await flush();
+    const r = row(container, "a1");
+    const md = mds(r)[0];
+    expect(md.classList.contains("md-stream")).toBe(true);
+    expect(landmarks(r)).toEqual([]);
+    streamPart(SID, "a1", mkToolPart("t1", "bash", "ls"));
+    await flush();
+    // Backward-looking: a tool appended AFTER the prose never labels the prose.
+    expect(row(container, "a1")).toBe(r);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0].isSameNode(md)).toBe(true);
+    expect(landmarks(r)).toEqual([]);
+    expect(groups(r).length).toBe(1);
+    expect(md.nextElementSibling?.hasAttribute("data-activity")).toBe(true);
+  });
+
+  it("[8] streaming: [tool, text], then an appended tool keeps the landmark and the .md node — no toggle", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: mkAssistant("a1", ["t1", "x"], { t1: mkToolPart("t1", "bash", "ls"), x: mkTextPart("x", "Streaming") }, { parentID: "u1", time: { created: 5_000 } }),
+    });
+    await flush();
+    const r = row(container, "a1");
+    // Present from the text part's birth, on the live host.
+    const md = mds(r)[0];
+    expect(md.classList.contains("md-stream")).toBe(true);
+    const mark = expectOneLandmarkBefore(r, 0);
+    streamPart(SID, "a1", mkToolPart("t2", "read", "a.ts"));
+    setState("messages", SID, "byId", "a1", "parts", "x", "text", "Streaming, still going");
+    await flush();
+    expect(row(container, "a1")).toBe(r);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0].isSameNode(md)).toBe(true);
+    expect(groups(r).length).toBe(2);
+    const after = expectOneLandmarkBefore(r, 0);
+    expect(after.isSameNode(mark)).toBe(true);
+  });
+
+  it("[9] an older-row prepend that turns a head row into a continuation row adds exactly ONE landmark to the already-mounted text and keeps the .md node", async () => {
+    const { container } = await mountChatView(SID);
+    // The transcript window opens mid-turn: only a2 (parentID u1) is
+    // resident, so the plain-answer shape is its run's head and stays bare.
+    seedMessages(SID, { a2: mkAssistant("a2", ["s", "x", "f"], answerParts("The answer."), { parentID: "u1" }) });
+    await flush();
+    const r = row(container, "a2");
+    expect(r.dataset.runPos).toBe("head");
+    const md = mds(r)[0];
+    expect(landmarks(r)).toEqual([]);
+    // Load older: the turn's earlier tool round arrives above a2.
+    prependMessage(SID, round("a1", "u1", "bash", TOK_1, 1000, 2000));
+    await flush();
+    expect(mids(container)).toEqual(["a1", "a2"]);
+    expect(row(container, "a2")).toBe(r);
+    expect(r.dataset.runPos).toBe("continuation");
+    const mark = expectOneLandmarkBefore(r, 0);
+    expect(mds(r)[0].isSameNode(md)).toBe(true);
+    // …and the user row above that: a one-time insert, never a toggle.
+    prependMessage(SID, mkUser("u1"));
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a1", "a2"]);
+    expect(row(container, "a2")).toBe(r);
+    expect(landmarks(r).length).toBe(1);
+    expect(landmarks(r)[0].isSameNode(mark)).toBe(true);
+    expect(mds(r)[0].isSameNode(md)).toBe(true);
+    expect(landmarks(row(container, "a1"))).toEqual([]);
+    // The rule is an iff, not a latch: when the tool row leaves again the row
+    // is the head once more and the caption goes with it — the prose stays.
+    removeMessage(SID, "a1");
+    await flush();
+    expect(mids(container)).toEqual(["u1", "a2"]);
+    expect(row(container, "a2")).toBe(r);
+    expect(r.dataset.runPos).toBe("head");
+    expect(landmarks(r)).toEqual([]);
+    expect(mds(r)[0].isSameNode(md)).toBe(true);
   });
 });
