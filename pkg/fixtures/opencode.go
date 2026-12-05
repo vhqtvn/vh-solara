@@ -753,6 +753,21 @@ func New() *FakeOpenCode {
 		})
 		f.messages["bench"] = buildBenchMessages(n, now)
 	}
+	// Opt-in step → message shapes: VH_FIXTURE_STEP_HIERARCHY=1 adds the
+	// "stephier" session (see buildStepHierarchyMessages). Off by default, so
+	// every default consumer of New() — the aggregator tests, tests/e2e, the
+	// fixtureserver and the serial Playwright lane — serves exactly the seeds
+	// above. It is read HERE rather than by a launcher so that no launcher has
+	// to forward it; placed before the baseline snapshot so /fixture/reset
+	// restores this seed too.
+	if os.Getenv("VH_FIXTURE_STEP_HIERARCHY") == "1" {
+		f.sessions = append(f.sessions, map[string]any{
+			"id": "stephier", "projectID": "proj", "title": "Step hierarchy", "directory": demoDir,
+			"model": map[string]any{"providerID": "fake", "id": "dummy", "variant": "default"},
+			"time":  map[string]any{"created": now - 3120000, "updated": now - 955000},
+		})
+		f.messages["stephier"] = buildStepHierarchyMessages(now)
+	}
 	// Snapshot the seeded messages so /fixture/reset can restore the baseline
 	// transcript between serial e2e tests (stall/prompt turns otherwise accumulate
 	// across iterations and skew the follow-to-tail geometry the suite asserts).
@@ -816,6 +831,244 @@ func textPart(msgID, sessionID, partID, text string, t float64) map[string]any {
 		"id": partID, "sessionID": sessionID, "messageID": msgID, "type": "text",
 		"text": text, "time": map[string]any{"start": t, "end": t},
 	}
+}
+
+// buildStepHierarchyMessages seeds the opt-in "stephier" session
+// (VH_FIXTURE_STEP_HIERARCHY=1): a deterministic mock of the step → message
+// shapes the chat transcript shows for multi-step assistant runs, so a
+// before/after comparison never needs a real transcript. It reproduces SHAPE,
+// not content: the part field shapes mirror the rungrp seed (step-start
+// carries no time; step-finish tokens use the nested cache shape and carry
+// `total`), row elapsed is info.time.created -> info.time.completed, and every
+// assistant row is settled (time.completed), so no row renders as in flight.
+//
+// Six turns, sixteen messages, ten assistant rows:
+//   - A: one run of five rows that share parentID shu1. Rows 1-4 are
+//     [step-start, reasoning, tool ×3, step-finish] — boxed Step bars inside
+//     the Activity rail, twelve tool rows. Row 5 is
+//     [step-start, reasoning, text, step-finish] — inline Step chip, Thinking,
+//     prose, finish chip: the step → message transition.
+//   - B: one row with TWO step pairs; its last chip carries the row's elapsed
+//     for both steps.
+//   - C: [step-start, text, step-finish] — a plain answer.
+//   - D: [step-start, reasoning, tool, tool, text, step-finish] — prose after
+//     tool rows inside one row.
+//   - E: [step-start, reasoning, text, tool, text, tool, text, step-finish] —
+//     prose interleaved with tool rows.
+//   - E′: [step-start, reasoning, tool, tool, text, tool, text, step-finish] —
+//     prose after tool rows, then prose again after a tool row.
+//
+// All prose is synthetic. Token and time values are chosen so the chip labels
+// render like real ones (for example "in 3.1k · out 85 · reasoning 42 · cache
+// read 50k · elapsed 9s").
+func buildStepHierarchyMessages(now float64) []messageWithParts {
+	const sid = "stephier"
+	// tok mirrors the nested-cache token shape of the rungrp seed; `total` is
+	// the sum of every bucket.
+	tok := func(in, out, reasoning, cacheRead, cacheWrite int) map[string]any {
+		return map[string]any{"total": in + out + reasoning + cacheRead + cacheWrite, "input": in, "output": out, "reasoning": reasoning,
+			"cache": map[string]any{"read": cacheRead, "write": cacheWrite}}
+	}
+	part := func(id, mid, typ string, fields map[string]any) map[string]any {
+		p := map[string]any{"id": id, "sessionID": sid, "messageID": mid, "type": typ}
+		for k, v := range fields {
+			p[k] = v
+		}
+		return p
+	}
+	stepStart := func(mid string, n int) map[string]any {
+		return part(fmt.Sprintf("%ss%d", mid, n), mid, "step-start", map[string]any{"snapshot": map[string]any{}})
+	}
+	stepFinish := func(mid string, n int, reason string, t map[string]any) map[string]any {
+		return part(fmt.Sprintf("%sf%d", mid, n), mid, "step-finish",
+			map[string]any{"reason": reason, "snapshot": map[string]any{}, "tokens": t})
+	}
+	reasoning := func(mid string, n int, body string, start, end float64) map[string]any {
+		return part(fmt.Sprintf("%sr%d", mid, n), mid, "reasoning",
+			map[string]any{"text": body, "time": map[string]any{"start": start, "end": end}})
+	}
+	// The title is the model's summary of the call; the input is what the tool
+	// row shows as its subject. Fast tools take 100 ms, so their row reads
+	// "0.1s" as in real transcripts; a grep that carries a path shows the
+	// open-in-code-view button, as a real call with a path does.
+	tool := func(mid string, n int, name, title string, input map[string]any, output string, start, end float64) map[string]any {
+		return part(fmt.Sprintf("%st%d", mid, n), mid, "tool", map[string]any{
+			"callID": "call_" + mid + "_t" + strconv.Itoa(n), "tool": name,
+			"state": map[string]any{"status": "completed", "title": title, "input": input, "output": output,
+				"time": map[string]any{"start": start, "end": end}}})
+	}
+	text := func(mid string, n int, body string, t float64) map[string]any {
+		return textPart(mid, sid, fmt.Sprintf("%sx%d", mid, n), body, t)
+	}
+	user := func(id, body string, t float64) messageWithParts {
+		return messageWithParts{
+			Info:  map[string]any{"id": id, "sessionID": sid, "role": "user", "time": map[string]any{"created": t, "completed": t}},
+			Parts: []map[string]any{textPart(id, sid, id+"p", body, t)},
+		}
+	}
+	// assistant: cost and tokens are the row's own figures, as upstream reports
+	// them (the run header shows the head row's); parts follow in order.
+	assistant := func(id, parentID, finish string, cost float64, rowTok map[string]any, created, completed float64, parts ...map[string]any) messageWithParts {
+		return messageWithParts{
+			Info: map[string]any{"id": id, "sessionID": sid, "role": "assistant", "agent": "build", "parentID": parentID,
+				"finish": finish,
+				"model":  map[string]any{"providerID": "fake", "modelID": "dummy-think", "variant": "high"},
+				"cost":   cost, "tokens": rowTok,
+				"time": map[string]any{"created": created, "completed": completed}},
+			Parts: parts,
+		}
+	}
+	// File paths are relative to the demo project dir, as in the other seeds.
+	const lexer, lexerTests = "src/lexer/tokenizer.go", "src/lexer/lexer_test.go"
+
+	// Turn A — the multi-step case: one run, five rows, prose only in the last.
+	audit := strings.Join([]string{
+		"The audit is done: four steps, twelve tool calls, and one real defect. The tokenizer never pops the block-comment stack when a `*/` closes a nested opener, so every later position is off by the width of that comment.",
+		"",
+		"## Where the two directions diverge",
+		"",
+		"- **Forward scans** call `scanBlockComment` from `tokenizer.go:141` and trust the returned `pos` without checking the stack depth.",
+		"- **Backward scans** (rename, jump-to-definition) recompute the position from the token table, so they stay correct and the two disagree.",
+		"- **Nested openers** push a frame in `scanComment`, but the closer in `skipBlock` pops only one frame.",
+		"- **String literals** are fine: `//` inside quotes is consumed by `scanString` before the comment lexer runs.",
+		"",
+		"## Suggested order of fixes",
+		"",
+		"1. Make `skipBlock` pop until the depth is zero (two lines, one new test).",
+		"2. Assert the depth in `scanBlockComment`, so the drift fails loudly.",
+		"3. Rename `scanComment` to `scanLineComment`; the name hides that it never handles blocks.",
+		"4. Only then touch the string lexer, which is correct but under-tested.",
+	}, "\n")
+	turnA := []messageWithParts{
+		user("shu1", "Audit the tokenizer's comment handling and tell me what to fix first.", now-3120000),
+		assistant("sha1", "shu1", "tool-calls", 0.0121, tok(38600, 120, 1900, 39000, 0), now-3110000, now-3070000,
+			stepStart("sha1", 1),
+			reasoning("sha1", 1, "Start with the comment lexer: find where block comments are opened and closed, then list the lexer files.", now-3109000, now-3078000),
+			tool("sha1", 1, "grep", "Find the comment helpers",
+				map[string]any{"pattern": "scanComment|skipBlock|/\\*"},
+				lexer+":88: func scanComment\n"+lexer+":141: func skipBlock\n"+lexerTests+":20", now-3077000, now-3076900),
+			tool("sha1", 2, "glob", "List the lexer and parser files",
+				map[string]any{"pattern": "src/{lexer,parser}/**/*.go"},
+				lexer+"\n"+lexerTests+"\nsrc/parser/parser.go", now-3076500, now-3076400),
+			tool("sha1", 3, "grep", "Find the tokenizer entry point",
+				map[string]any{"pattern": "func (t \\*Tokenizer) (Next|Scan)", "path": "src/lexer"},
+				lexer+":30: func (t *Tokenizer) Next", now-3076000, now-3075900),
+			stepFinish("sha1", 1, "tool-calls", tok(39000, 114, 1900, 0, 0))),
+		assistant("sha2", "shu1", "tool-calls", 0.0031, tok(5800, 69, 200, 39000, 0), now-3069000, now-3061000,
+			stepStart("sha2", 1),
+			reasoning("sha2", 1, "Read the two functions; the bug is probably in how skipBlock counts the closing delimiter.", now-3068000, now-3065000),
+			tool("sha2", 1, "read", "Read the tokenizer", map[string]any{"filePath": lexer}, "… 212 lines …", now-3064900, now-3064800),
+			tool("sha2", 2, "read", "Read the tokenizer tests", map[string]any{"filePath": lexerTests}, "… 96 lines …", now-3064400, now-3064300),
+			tool("sha2", 3, "read", "Read the position helper", map[string]any{"filePath": "src/lexer/position.go"}, "… 41 lines …", now-3063900, now-3063800),
+			stepFinish("sha2", 1, "tool-calls", tok(5800, 69, 200, 39000, 0))),
+		assistant("sha3", "shu1", "tool-calls", 0.0074, tok(12000, 132, 7100, 88000, 0), now-3060000, now-3018000,
+			stepStart("sha3", 1),
+			reasoning("sha3", 1, "The closing branch pops one frame regardless of depth. Run the lexer tests to see which cases fail before changing anything.", now-3059000, now-3026000),
+			tool("sha3", 1, "bash", "Run the lexer tests",
+				map[string]any{"command": "go test ./src/lexer/... -run 'Comment|Block|Nested' -count=1 2>&1 | tail -n 40"},
+				"FAIL  lexer   0.31s\n--- FAIL: TestNestedBlockComment (0.00s)\n--- FAIL: TestPositionAfterComment (0.00s)", now-3025000, now-3021400),
+			tool("sha3", 2, "grep", "Find the failing tests",
+				map[string]any{"pattern": "TestNestedBlockComment|TestPositionAfterComment"},
+				lexerTests+":57: func TestNestedBlockComment\n"+lexerTests+":83: func TestPositionAfterComment", now-3021300, now-3021200),
+			tool("sha3", 3, "glob", "Find other position helpers",
+				map[string]any{"pattern": "src/**/position*.go"},
+				"src/lexer/position.go\nsrc/parser/position.go", now-3020800, now-3020700),
+			stepFinish("sha3", 1, "tool-calls", tok(12000, 132, 7100, 88000, 0))),
+		assistant("sha4", "shu1", "tool-calls", 0.0022, tok(3100, 85, 42, 50000, 0), now-3017000, now-3008000,
+			stepStart("sha4", 1),
+			reasoning("sha4", 1, "One last read of the failing test, then I can write it up.", now-3016000, now-3015000),
+			tool("sha4", 1, "read", "Read the nested-comment test", map[string]any{"filePath": lexerTests}, "… lines 57-82 …", now-3014900, now-3014800),
+			tool("sha4", 2, "grep", "Find the pop site", map[string]any{"pattern": "depth--", "path": "src/lexer"}, lexer+":167: \tdepth--", now-3014400, now-3014300),
+			tool("sha4", 3, "bash", "Count the affected call sites", map[string]any{"command": "rg -n 'skipBlock\\(' src | wc -l"}, "3", now-3013900, now-3013800),
+			stepFinish("sha4", 1, "tool-calls", tok(3100, 85, 42, 50000, 0))),
+		assistant("sha5", "shu1", "stop", 0.0098, tok(1200, 640, 18, 64000, 0), now-3007000, now-2955000,
+			stepStart("sha5", 1),
+			reasoning("sha5", 1, "Write up the finding: the cause, why forward and backward scans disagree, and the order of fixes.", now-3006000, now-2965000),
+			text("sha5", 1, audit, now-2956000),
+			stepFinish("sha5", 1, "stop", tok(1200, 640, 18, 64000, 0))),
+	}
+
+	// Turn B — two step pairs in ONE row.
+	turnB := []messageWithParts{
+		user("shu2", "Rename scanComment to scanLineComment and update every call site.", now-2800000),
+		assistant("shb1", "shu2", "stop", 0.0041, tok(10600, 306, 1164, 42000, 0), now-2790000, now-2776000,
+			stepStart("shb1", 1),
+			reasoning("shb1", 1, "Find the definition and the call sites before renaming.", now-2789000, now-2785000),
+			tool("shb1", 1, "read", "Read the definition", map[string]any{"filePath": lexer}, "… lines 88-104 …", now-2784900, now-2784800),
+			stepFinish("shb1", 1, "tool-calls", tok(8200, 96, 1100, 12000, 0)),
+			stepStart("shb1", 2),
+			reasoning("shb1", 2, "Three call sites, all in the lexer package. One edit covers them.", now-2783000, now-2780000),
+			tool("shb1", 2, "edit", "Rename the function",
+				map[string]any{"filePath": lexer, "oldString": "func scanComment(", "newString": "func scanLineComment("},
+				"ok", now-2779000, now-2778900),
+			stepFinish("shb1", 2, "stop", tok(2400, 210, 64, 30000, 0))),
+	}
+
+	// Turn C — a plain answer.
+	turnC := []messageWithParts{
+		user("shu3", "In one sentence: what does the tokenizer do with a // inside a string literal?", now-2500000),
+		assistant("shc1", "shu3", "stop", 0.0016, tok(9400, 380, 0, 20000, 0), now-2490000, now-2487000,
+			stepStart("shc1", 1),
+			text("shc1", 1, "It treats it as text: `scanString` consumes the whole literal before the comment lexer runs, so the `//` never starts a comment.", now-2487500),
+			stepFinish("shc1", 1, "stop", tok(9400, 380, 0, 20000, 0))),
+	}
+
+	// Turn D — prose after tool rows, inside one row.
+	drift := strings.Join([]string{
+		"The drift comes from the comment-skipping loop, not from the token table.",
+		"",
+		"- `skipBlock` advances `pos` by the comment's raw length, but a `*/` that closes two openers is counted once.",
+		"- Every token after that point inherits the error, so rename and jump-to-definition disagree with the forward scan.",
+		"- The fix is to pop the stack in a loop and to assert that the depth is zero when the loop exits.",
+	}, "\n")
+	turnD := []messageWithParts{
+		user("shu4", "Why does the reported position drift after a nested block comment, and how should it be fixed?", now-2200000),
+		assistant("shd1", "shu4", "stop", 0.0053, tok(15000, 410, 940, 41000, 0), now-2190000, now-2178000,
+			stepStart("shd1", 1),
+			reasoning("shd1", 1, "Confirm the pop site and read the failing test, then answer in one pass.", now-2189000, now-2183000),
+			tool("shd1", 1, "grep", "Find the pop site", map[string]any{"pattern": "depth--", "path": "src/lexer"}, lexer+":167: \tdepth--", now-2182900, now-2182800),
+			tool("shd1", 2, "read", "Read the nested-comment test", map[string]any{"filePath": lexerTests}, "… lines 57-82 …", now-2182400, now-2182300),
+			text("shd1", 1, drift, now-2179000),
+			stepFinish("shd1", 1, "stop", tok(15000, 410, 940, 41000, 0))),
+	}
+
+	// Turn E — prose interleaved with tool rows.
+	turnE := []messageWithParts{
+		user("shu5", "Check how the string lexer handles a trailing backslash and report each change as you go.", now-1900000),
+		assistant("she1", "shu5", "stop", 0.0112, tok(30000, 1900, 3300, 96000, 12000), now-1890000, now-1835000,
+			stepStart("she1", 1),
+			reasoning("she1", 1, "Locate the escape branch first.", now-1889000, now-1884000),
+			text("she1", 1, "I'll check how the string lexer handles a trailing backslash before changing anything.", now-1883000),
+			tool("she1", 1, "grep", "Find the escape branch", map[string]any{"pattern": "case '\\\\\\\\':"}, lexer+":230: \tcase '\\\\':", now-1882000, now-1881900),
+			text("she1", 2, "The escape branch reads one character past the closing quote when a literal ends in a backslash. I'll patch the loop itself.", now-1880000),
+			tool("she1", 2, "edit", "Stop at the closing quote",
+				map[string]any{"filePath": lexer, "oldString": "for i := p.pos; i <= len(src); i++ {", "newString": "for i := p.pos; i < len(src); i++ {"},
+				"ok", now-1879000, now-1878900),
+			text("she1", 3, "Fixed: the loop now stops at the quote and the backslash branch consumes exactly two characters. `go test ./src/lexer/...` passes.", now-1840000),
+			stepFinish("she1", 1, "stop", tok(30000, 1900, 3300, 96000, 12000))),
+	}
+
+	// Turn E′ — tool rows, then prose, then a tool row, then prose.
+	turnE2 := []messageWithParts{
+		user("shu6", "Move the comment-skipping loop into its own function and summarize the risk.", now-1000000),
+		assistant("she2", "shu6", "stop", 0.0089, tok(21000, 1500, 2600, 71000, 0), now-990000, now-955000,
+			stepStart("she2", 1),
+			reasoning("she2", 1, "The loop is self-contained, so the move is mechanical: read both sites, then edit.", now-989000, now-981000),
+			tool("she2", 1, "read", "Read the tokenizer", map[string]any{"filePath": lexer}, "… lines 150-180 …", now-980900, now-980800),
+			tool("she2", 2, "read", "Read the parser call site", map[string]any{"filePath": "src/parser/parser.go"}, "… lines 40-52 …", now-980400, now-980300),
+			text("she2", 1, "The loop is self-contained, so the move is mechanical: one new function and three call sites. I'll edit the call sites next.", now-979000),
+			tool("she2", 3, "edit", "Extract the loop",
+				map[string]any{"filePath": lexer, "oldString": "for p.pos < len(src) && src[p.pos] == '/' {", "newString": "if ok := p.skipComments(); ok {"},
+				"ok", now-978000, now-977900),
+			text("she2", 2, "Done. The risk is small but real: `skipBlock` still pops only one frame per `*/`, so a nested comment keeps drifting until that is fixed separately.", now-956000),
+			stepFinish("she2", 1, "stop", tok(21000, 1500, 2600, 71000, 0))),
+	}
+
+	out := turnA
+	for _, turn := range [][]messageWithParts{turnB, turnC, turnD, turnE, turnE2} {
+		out = append(out, turn...)
+	}
+	return out
 }
 
 // SeedFlatSessions is a MEASUREMENT-ONLY helper (used by tests/e2e tunnel-gate
