@@ -31,6 +31,8 @@ test("every semantic theme variable is defined (no referenced-but-undefined vars
     // --danger-text is the danger status text one (--danger-fg is
     // destructive-action text and the fill label).
     "--ok-fg", "--warn-fg", "--info-fg", "--danger-text",
+    // The SOLID fill under that label (darkened in light scope).
+    "--danger-fill",
   ];
   const missing = await page.evaluate((vars: string[]) => {
     const cs = getComputedStyle(document.documentElement);
@@ -177,6 +179,19 @@ async function probeBackground(page: import("@playwright/test").Page, decl: stri
     el.style.cssText = `${d};position:fixed;left:-9999px;top:-9999px;`;
     document.body.appendChild(el);
     const v = getComputedStyle(el).backgroundColor;
+    el.remove();
+    return v;
+  }, decl);
+}
+
+// Probe: the engine-serialized BORDER colour a given border-color expression
+// computes to on this page — probeBackground's idiom, for a ring.
+async function probeBorder(page: import("@playwright/test").Page, decl: string): Promise<string> {
+  return page.evaluate((d) => {
+    const el = document.createElement("div");
+    el.style.cssText = `border:1px solid;${d};position:fixed;left:-9999px;top:-9999px;`;
+    document.body.appendChild(el);
+    const v = getComputedStyle(el).borderTopColor;
     el.remove();
     return v;
   }, decl);
@@ -757,25 +772,43 @@ async function settleStyles(page: Page) {
   );
 }
 
-// The three text-on-SOLID-danger-fill consumers, measured in the current theme
-// in the chat view (a Demo session selected). Two of them need a state the
-// fixture never shows — the Stop button a streaming session, the badge an
-// unread notification — so they are SYNTHETIC elements (withSynthetic above)
-// mounted in their real parents, the composer's send cluster and the bell
-// button, so the production cascade applies to them. The danger confirm button
-// is REAL: the irreversible Delete confirm (.dialog.confirm.danger) is opened
-// by holding the Archive… item past the 450ms hold threshold and CANCELLED —
+// One measured text-on-SOLID-danger-fill state: `id` names the probe in the
+// tripwire below, `label` the failure message. The confirm button alone
+// carries a fourth field, `ring`: its own computed border colour.
+type FillProbe = [id: string, label: string, c: Contrast, ring?: string];
+
+const FILL_LABELS = {
+  stop: "Stop button (.send-btn.stop)",
+  badge: "notification badge (.notif-badge)",
+  confirm: "danger confirm button (.confirm-go)",
+  confirmHover: "danger confirm button under the pointer (.confirm-go:hover)",
+  mayAffect: "“may affect you” chip (.mayAffect, OpenCode update dialog)",
+  gitfileDeleted: "deleted-file status chip (.gitfile-status.deleted)",
+};
+
+// The chat-view text-on-SOLID-danger-fill consumers, measured in the current
+// theme (a Demo session selected). Two of them need a state the fixture never
+// shows — the Stop button a streaming session, the badge an unread
+// notification — so they are SYNTHETIC elements (withSynthetic above) mounted
+// in their real parents, the composer's send cluster and the bell button, so
+// the production cascade applies to them. The danger confirm button is REAL:
+// the irreversible Delete confirm (.dialog.confirm.danger) is opened by
+// holding the Archive… item past the 450ms hold threshold and CANCELLED —
 // never confirmed: a real delete would mutate the shared fixture backend for
-// every downstream spec. `dialog` is the open Settings dialog, closed here
-// first because the menu needs every other dialog closed.
-async function fillTextContrasts(page: Page, dialog: Locator) {
+// every downstream spec — and measured twice: at rest (its own border colour,
+// the ring, is read alongside), then under the pointer (its :hover fill mixes
+// the fill toward the page). `dialog` is the open Settings dialog, closed here
+// first because the menu needs every other dialog closed. Leaves the chat
+// view with no dialog open.
+async function fillTextContrasts(page: Page, dialog: Locator): Promise<FillProbe[]> {
   const probe = () => textContrast(page, "[data-vh-probe]");
-  const fills: [string, Contrast][] = [
+  const fills: FillProbe[] = [
     [
-      "Stop button (.send-btn.stop)",
+      "stop",
+      FILL_LABELS.stop,
       await withSynthetic(page, { sel: ".send-btn", inside: false }, '<button type="button" class="send-btn stop">probe</button>', probe),
     ],
-    ["notification badge (.notif-badge)", await withSynthetic(page, { sel: ".notif-bell", inside: true }, '<span class="notif-badge">3</span>', probe)],
+    ["badge", FILL_LABELS.badge, await withSynthetic(page, { sel: ".notif-bell", inside: true }, '<span class="notif-badge">3</span>', probe)],
   ];
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
@@ -789,23 +822,131 @@ async function fillTextContrasts(page: Page, dialog: Locator) {
   await menu.getByText("Archive…").click({ delay: 500 });
   const confirm = page.getByRole("dialog", { name: "Confirm delete" });
   await expect(confirm).toBeVisible();
-  fills.push(["danger confirm button (.confirm-go)", await textContrast(page, ".dialog.confirm.danger .confirm-go")]);
+  fills.push([
+    "confirm",
+    FILL_LABELS.confirm,
+    await textContrast(page, ".dialog.confirm.danger .confirm-go"),
+    await confirm.locator(".confirm-go").evaluate((el) => getComputedStyle(el).borderTopColor),
+  ]);
+  await confirm.locator(".confirm-go").hover();
+  await settleStyles(page);
+  fills.push(["confirmHover", FILL_LABELS.confirmHover, await textContrast(page, ".dialog.confirm.danger .confirm-go")]);
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toHaveCount(0);
   return fills;
 }
 
-// Light themes that declare no --danger of their own inherit the base
-// mid-tone, and white text on it measures under 4.5 — 3.35:1, the same in
-// every inheriting catalog theme and in the custom theme whatever their page
-// background is (the earlier var(--bg) text read 2.79–3.35:1 across the
-// off-white and cream backgrounds, and ≈1.2:1 on a mid-grey custom
-// background). The fill cannot be darkened (it is also dots and bars with
-// light text), so these themes get a tripwire floor just under the measured
-// value instead of 4.5; every theme with a --danger of its own (paper,
-// e-ink, their colour variants) clears 4.5 on its own fill.
-const FILL_TEXT_INHERITED_FLOOR = 3.3;
+// The REAL "⚠ may affect you" chip of the OpenCode update dialog, in the
+// current theme. Its class is a CSS Module hash, so no selector can name it
+// and withSynthetic cannot fake it: the chip is TAGGED in place (the attribute
+// only — the element is the app's and stays), measured, and untagged again.
+// The real path, driven as an operator would: Settings ⋮ → Server admin →
+// Update → "Update OpenCode" → the "What's new" panel (the fixture's canned
+// changelog carries one may-affect item, and it reports 0.1.0 → 0.2.0, so the
+// admin entry reads "Update"). Nothing is installed or restarted. Starts and
+// ends in the chat view with no dialog open: the admin popup outlives its
+// dialog, so a left click on Settings dismisses it and opens the Settings
+// dialog (the restartResultContrasts idiom), which is closed again.
+async function mayAffectContrast(page: Page): Promise<FillProbe> {
+  await page.getByRole("button", { name: "Settings" }).click({ button: "right" });
+  const admin = page.getByRole("dialog", { name: "Server admin" });
+  await admin.getByRole("button", { name: /Update/ }).click();
+  const update = page.getByRole("dialog", { name: "Update OpenCode" });
+  await update.getByRole("button", { name: /What’s new/ }).click();
+  const chip = update.getByText("⚠ may affect you");
+  await expect(chip).toBeVisible();
+  await chip.evaluate((el) => el.setAttribute("data-vh-probe", "1"));
+  let c: Contrast;
+  try {
+    c = await textContrast(page, "[data-vh-probe]");
+  } finally {
+    await chip.evaluate((el) => el.removeAttribute("data-vh-probe"));
+  }
+  await update.locator(".ocu-foot").getByRole("button", { name: "Close" }).click();
+  await expect(update).toBeHidden();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  await settings.getByRole("button", { name: "Close" }).click();
+  await expect(settings).toBeHidden();
+  return ["mayAffect", FILL_LABELS.mayAffect, c];
+}
+
+// The deleted-file status chip, in the Changes view (the caller switches
+// there). The fixture's fake OpenCode answers the diff with ONE modified file
+// (parser.go), so no deleted file can reach the view without editing the
+// fixture: the chip is measured as a SYNTHETIC probe with the production
+// class inside a real file row. A real `.gitfile-status.deleted` is measured
+// instead whenever one is present (a fixture that grows one needs no change
+// here).
+async function gitfileDeletedContrast(page: Page): Promise<FillProbe> {
+  if (await page.locator(".gitfile-status.deleted").count()) {
+    return ["gitfileDeleted", FILL_LABELS.gitfileDeleted, await textContrast(page, ".gitfile-status.deleted")];
+  }
+  const c = await withSynthetic(page, { sel: ".gitfile-head", inside: true }, '<span class="gitfile-status deleted">D</span>', () =>
+    textContrast(page, "[data-vh-probe]"),
+  );
+  return ["gitfileDeleted", `${FILL_LABELS.gitfileDeleted}, synthetic`, c];
+}
+
+// White is the label on every solid danger fill in light scope — a fixed
+// white, never var(--bg): every inheriting light theme has an off-white or
+// cream page background, so white reads at least as well (the background gave
+// 2.79–3.35:1), and the label does not follow a user-chosen custom background
+// (a mid-grey one dropped it to ≈1.2:1).
 const ON_FILL_WHITE = "rgb(255, 255, 255)";
+// …and the FILL under it must let that label clear 4.5:1. A theme that
+// inherits the base mid-tone used to measure 3.35:1 (white on #f85149) — the
+// same in every inheriting catalog theme and in the custom theme whatever its
+// page background; those themes now paint --danger-fill, the darkened light
+// default, where a theme with a --danger of its own keeps its own fill.
+const ON_FILL_FLOOR = 4.5;
+
+// The ONE exception, and it is a variant that must not change: Paper Color's
+// .mayAffect chip paints the page background (#eceae2) on its own muted
+// danger (#a8503f) — 4.49:1 — and the danger confirm button's :hover mix of
+// that same fill lightens it to ≈4.22:1. Both sat there before the fill token
+// and are kept exactly as they are, so exactly these (theme, probe) pairs get
+// a tripwire under the measured value; every other probe in every other
+// light theme must clear 4.5.
+const FILL_TRIPWIRE: Record<string, Record<string, number>> = {
+  // 4.1, not 4.2: confirmHover measures 4.212–4.219, and a 0.012–0.019 margin
+  // is small enough for an engine rounding change to erase (the chip keeps 0.09).
+  "paper-color": { mayAffect: 4.4, confirmHover: 4.1 },
+};
+
+// The danger confirm button's RING — its own border, a 70% mix with --border
+// — follows the fill: mixed from the bright mid-tone it sat as a light salmon
+// halo around the darkened button. Where --danger-fill is the --danger alias
+// (dark themes, paper / e-ink) the mix is what it always was, and E Ink /
+// E Ink Color pin the button's border in their variant-scoped rules
+// (tokens.css, the monochrome danger-semantics block) — so the light contract
+// asserts the ring exactly where the fill is not the mid-tone.
+const RING_FILL_MIX = "border-color: color-mix(in srgb, var(--danger-fill) 70%, var(--border))";
+// The declaration the ring replaced — what every dark theme still paints.
+const RING_DANGER_MIX = "border-color: color-mix(in srgb, var(--danger) 70%, var(--border))";
+
+// The light contract, per probe: the label is white (the .mayAffect chip keeps
+// the page background on a variant's own fill — its module's light rule
+// excludes the paper / e-ink variants, which must not change), the fill is
+// --danger-fill (the rest states; the hover mix derives from it), the label
+// reads at least the floor for that (theme, probe) — and where that fill is
+// not the mid-tone, the confirm button's ring follows it.
+async function expectLightFill(page: Page, theme: MatrixTheme, probes: FillProbe[]) {
+  const fill = await probeBackground(page, "background: var(--danger-fill)");
+  const ownDanger = (await declaredToken(page, theme.id, "--danger")) !== "";
+  const darkened = fill !== (await probeBackground(page, "background: var(--danger)"));
+  const ring = await probeBorder(page, RING_FILL_MIX);
+  for (const [id, label, c, buttonRing] of probes) {
+    expect.soft(c.color, `${theme.name}: ${label} text colour`).toBe(id === "mayAffect" && ownDanger ? await probeTextColor(page, "--bg") : ON_FILL_WHITE);
+    if (id !== "confirmHover") expect.soft(c.background, `${theme.name}: ${label} paints --danger-fill`).toBe(fill);
+    if (id === "confirm" && darkened) {
+      expect.soft(buttonRing, `${theme.name}: ${label} ring follows the fill`).toBe(ring);
+    }
+    const floor = FILL_TRIPWIRE[theme.id]?.[id] ?? ON_FILL_FLOOR;
+    expect.soft(c.ratio, `${theme.name}: ${label} contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(floor);
+  }
+}
 
 // One light theme declares a status TEXT token as an alias of its own status
 // mid-tone BY DESIGN: Paper pins --ok-fg to its --ok (#6b6b6b). On the --bg-2
@@ -820,24 +961,31 @@ const TEXT_TOKEN_TRIPWIRE: Record<string, Record<string, number>> = {
   paper: { ".gitfile-counts .adds": 4.3 },
 };
 
-test("status text carries its text token in every light theme, custom light included (≥ 4.5:1 outside one documented theme token) — white text on solid danger fills", async ({ page }) => {
+test("status text carries its text token in every light theme, custom light included (≥ 4.5:1 outside one documented theme token) — white text reads ≥ 4.5:1 on the solid danger fills, outside two tripwired Paper Color states", async ({ page }) => {
   // The bug: status-coloured text used the status MID-TONES (--ok / --warn /
   // --danger), ≈1.6–3.4:1 on light surfaces; and text on solid danger fills
   // (the Stop button, the notification badge, the danger confirm button)
-  // carried the light --danger-fg, a dark red on the red fill (1.91:1).
+  // carried the light --danger-fg, a dark red on the red fill (1.91:1). The
+  // label became white, but on the bright mid-tone fill that white read only
+  // 3.35:1 in every theme inheriting it (the custom theme included), and the
+  // update dialog's "may affect you" chip and the deleted-file status chip
+  // still sat unreadably on the same fill.
   //
   // Guarded, on REAL consumers after a REAL picker click:
   //   +N / −N git counts (Changes) and the quota pace labels (Usage) paint
   //     with their status text token (--ok-fg / --warn-fg / --danger-text) in
   //     every light theme and in the representative custom light theme, and
   //     read ≥ 4.5:1 — save the one theme-token tripwire above;
-  //   text on solid danger fills is white in every light theme, and reads
-  //     ≥ 4.5:1 wherever the theme declares its own --danger, else ≥ the
-  //     tripwire floor above.
+  //   every solid danger fill paints --danger-fill and its white label reads
+  //     ≥ 4.5:1 in every light theme — the Stop button, the notification
+  //     badge, the danger confirm button (at rest and hovered), the real
+  //     "may affect you" chip and the deleted-file status chip — save the two
+  //     tripwired Paper Color states above (a variant that must not change);
+  //     and where the fill is darkened, the confirm button's ring follows it.
   //
-  // 16 themes × (a Settings pick, the Delete-confirm gesture, two view
-  // switches and a reload back to the chat) on the serial shared backend:
-  // budget the whole matrix.
+  // 16 themes × (a Settings pick, the Delete-confirm gesture, the update
+  // dialog, two view switches and a reload back to the chat) on the serial
+  // shared backend: budget the whole matrix.
   test.setTimeout(300_000);
 
   // The chat view with the Settings dialog open on top of it — the chat stays
@@ -857,21 +1005,20 @@ test("status text carries its text token in every light theme, custom light incl
     await useMatrixTheme(page, dialog, theme);
     await settleStyles(page);
 
-    // (1) Text on solid danger fills: white in every light theme. A theme
-    // that inherits the base --danger (the custom theme included) measures
-    // white on that mid-tone — the same value whatever its page background
-    // is; a theme with a --danger of its own clears 4.5 on its own fill.
-    const ownDanger = (await declaredToken(page, theme.id, "--danger")) !== "";
-    for (const [label, c] of await fillTextContrasts(page, dialog)) {
-      expect.soft(c.color, `${theme.name}: ${label} text colour`).toBe(ON_FILL_WHITE);
-      expect.soft(c.ratio, `${theme.name}: ${label} contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(ownDanger ? 4.5 : FILL_TEXT_INHERITED_FLOOR);
-    }
+    // (1) Text on solid danger fills (expectLightFill): white on
+    // --danger-fill, ≥ 4.5:1. The chat-view consumers first — the Stop button
+    // and the notification badge (synthetic, in their real hosts), the danger
+    // confirm button at rest and under the pointer (real) — then the real
+    // "may affect you" chip of the update dialog.
+    await expectLightFill(page, theme, [...(await fillTextContrasts(page, dialog)), await mayAffectContrast(page)]);
 
     // (2) Real status-text consumers: each one paints with its text token
     // (the structural half — this is what a revert to the mid-tone breaks)
     // and reads at or above the floor for that token in that theme.
     await page.getByRole("button", { name: "Changes", exact: true }).click();
     await expect(page.locator(".gitfile-counts .adds").first()).toBeAttached();
+    // The deleted-file status chip lives here: the fifth solid danger fill.
+    await expectLightFill(page, theme, [await gitfileDeletedContrast(page)]);
     const texts: [string, string, string, Contrast][] = [
       [".gitfile-counts .adds", "+N git count (.gitfile-counts .adds)", "--ok-fg", await textContrast(page, ".gitfile-counts .adds")],
       [".gitfile-counts .dels", "−N git count (.gitfile-counts .dels)", "--danger-text", await textContrast(page, ".gitfile-counts .dels")],
@@ -892,19 +1039,23 @@ test("status text carries its text token in every light theme, custom light incl
     await openChatAndSettings();
   }
 
-  // Back to dark: the fill text is the on-fill pink again.
+  // Back to dark: the fill text is the on-fill pink again, at rest and hovered.
   await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
   await settleStyles(page);
   const dangerFg = await probeTextColor(page, "--danger-fg");
-  expect((await fillTextContrasts(page, dialog)).map(([, c]) => c.color)).toEqual([dangerFg, dangerFg, dangerFg]);
+  expect((await fillTextContrasts(page, dialog)).map(([, , c]) => c.color)).toEqual([dangerFg, dangerFg, dangerFg, dangerFg]);
 });
 
-test("custom light with a mid-grey background keeps white labels on the solid danger fills (fill text never follows the page background)", async ({ page }) => {
+test("custom light with a mid-grey background keeps white labels on the solid danger fills, and they read ≥ 4.5:1 (fill and fill text never follow the page background)", async ({ page }) => {
   // The regression: the light fill-text rule used to paint var(--bg) on the
   // solid danger fills. A custom theme follows the user's colours, so a
   // mid-grey page background dragged the Stop / badge / confirm labels onto
   // the fill's own luminance — ≈1.2:1 on #999999, unreadable. The label is
-  // a fixed white now; only the page around it follows the custom colour.
+  // a fixed white now, on the light default fill (--danger-fill is not one of
+  // the seven custom colours): only the page around it follows the custom
+  // colour, and the white label clears 4.5:1 on every solid danger fill —
+  // the "may affect you" chip included, which painted the grey page
+  // background on the bright mid-tone here (≈1.2:1) until the fill token.
   test.setTimeout(120_000);
   await page.goto(projectUrl("/"));
   await page.getByRole("button", { name: /Demo session/ }).click();
@@ -917,16 +1068,24 @@ test("custom light with a mid-grey background keeps white labels on the solid da
   // The page really is mid-grey, in light scope.
   await expect(page.locator("html")).toHaveClass(/theme-light-scoped/);
   expect(await probeTextColor(page, "--bg")).toBe("rgb(153, 153, 153)");
-  for (const [label, c] of await fillTextContrasts(page, dialog)) {
-    expect.soft(c.color, `custom light on #999999: ${label} text colour`).toBe(ON_FILL_WHITE);
-    expect.soft(c.ratio, `custom light on #999999: ${label} contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(FILL_TEXT_INHERITED_FLOOR);
-  }
+  const probes: FillProbe[] = [...(await fillTextContrasts(page, dialog)), await mayAffectContrast(page)];
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await expect(page.locator(".gitfile-head").first()).toBeAttached();
+  probes.push(await gitfileDeletedContrast(page));
+  await expectLightFill(page, { id: CUSTOM.id, name: "custom light on #999999" }, probes);
 });
 
-test("dark themes keep --danger-fg text on the solid danger fills (the light fill-text rule changes light themes only)", async ({ page }) => {
+test("dark themes keep --danger-fg text on the solid danger fills, and --danger as the fill and the ring (the light fill rules change light themes only)", async ({ page }) => {
   // The counterpart of the light matrix above: dark themes never carry the
   // light marker, so the Stop button, the notification badge and the danger
-  // confirm button keep the exact --danger-fg text they painted before.
+  // confirm button keep the exact --danger-fg text they painted before — on
+  // the exact --danger fill, because --danger-fill is its alias there (the
+  // light matrix cannot see a dark regression: a fill hue moved into the base
+  // default passes every light floor and recolors every dark theme's fills).
+  // For the same reason the danger confirm button's ring keeps the mid-tone
+  // mix it always painted. The two consumers that never followed --danger-fg
+  // keep what they painted: the "may affect you" chip its var(--bg) text, the
+  // deleted-file chip its hard-coded white.
   test.setTimeout(120_000);
   await page.goto(projectUrl("/"));
   await page.getByRole("button", { name: /Demo session/ }).click();
@@ -940,9 +1099,30 @@ test("dark themes keep --danger-fg text on the solid danger fills (the light fil
     await pickTheme(page, dialog, { id, name: theme.name });
     await settleStyles(page);
     const dangerFg = await probeTextColor(page, "--danger-fg");
-    for (const [label, c] of await fillTextContrasts(page, dialog)) {
-      expect.soft(c.color, `${theme.name}: ${label} keeps --danger-fg`).toBe(dangerFg);
+    const bgText = await probeTextColor(page, "--bg");
+    // Token: --danger-fill is the mid-tone's alias in a dark theme.
+    const tok = await resolveTokens(page, ["--danger", "--danger-fill"]);
+    expect.soft(tok["--danger-fill"], `${theme.name}: --danger-fill is --danger`).toBe(tok["--danger"]);
+    // Fill: every solid danger consumer paints the exact --danger (the
+    // alias) — both sides through the identical var → computed serialization.
+    const danger = await probeBackground(page, "background: var(--danger)");
+    // Ring: the confirm button's own border is the mid-tone mix it always was.
+    const ring = await probeBorder(page, RING_DANGER_MIX);
+    for (const [probeId, label, c, buttonRing] of [...(await fillTextContrasts(page, dialog)), await mayAffectContrast(page)]) {
+      expect.soft(c.color, `${theme.name}: ${label} keeps its text`).toBe(probeId === "mayAffect" ? bgText : dangerFg);
+      // (The hovered confirm button paints its :hover mix of the fill.)
+      if (probeId !== "confirmHover") expect.soft(c.background, `${theme.name}: ${label} keeps --danger as the fill`).toBe(danger);
+      if (probeId === "confirm") expect.soft(buttonRing, `${theme.name}: ${label} keeps its ring`).toBe(ring);
     }
+    await page.getByRole("button", { name: "Changes", exact: true }).click();
+    await expect(page.locator(".gitfile-head").first()).toBeAttached();
+    const [, , deleted] = await gitfileDeletedContrast(page);
+    expect.soft(deleted.color, `${theme.name}: ${FILL_LABELS.gitfileDeleted} keeps its white text`).toBe(ON_FILL_WHITE);
+    expect.soft(deleted.background, `${theme.name}: ${FILL_LABELS.gitfileDeleted} keeps --danger as the fill`).toBe(danger);
+    // Back to the chat: the next theme's fill probes need the composer.
+    await page.getByRole("button", { name: /Demo session/ }).click();
+    await expect(page.locator(".send-btn").first()).toBeAttached();
+
     await page.getByRole("button", { name: "Settings" }).click();
     await expect(dialog).toBeVisible();
   }

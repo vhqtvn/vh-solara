@@ -33,6 +33,20 @@
 // statusTextTokens.test.ts). In dark themes it is invariance-checked against
 // --danger like the other text tokens.
 //
+// --danger-fill is the SOLID fill behind a fixed white label (the Stop
+// button, the notification badge, the danger confirm button, the update
+// dialog's "may affect you" chip, the deleted-file status chip). The bright
+// base mid-tone gives that label only 3.35:1, so light scope darkens the FILL
+// (the label and --danger itself do not move). Guarded here:
+//
+//   #ffffff     vs --danger-fill    ≥ 4.5   in every light theme
+//   --danger-fill === --danger              in every dark theme, and in every
+//                                           light variant that declares its
+//                                           own --danger (paper / e-ink)
+//
+// The second line is the fill's invariance check: dark themes must paint the
+// fill they always painted, and the variants keep their own.
+//
 // The browser-truth twin of this guard is the "--code-surface text contrast: status text ≥ 4.5:1 in every light theme (custom light included), dim text ≥ 3:1 in every catalog light theme — no ledger, no exceptions"
 // test in web/tests/e2e/theme.spec.ts, which measures the real
 // consumers in headless Chromium after real theme-picker clicks. This file is
@@ -170,8 +184,8 @@ function contrast(a: Rgb, b: Rgb): number {
 // The guard
 // ---------------------------------------------------------------------------
 
-/** Text tokens every catalog theme except `custom` must RESOLVE (dark themes inherit the base defaults). */
-const MUST_RESOLVE = ["--fg", "--fg-dim", "--code-surface", "--ok-fg", "--warn-fg", "--info-fg", "--danger-fg", "--danger-text"];
+/** Tokens every catalog theme except `custom` must RESOLVE (dark themes inherit the base defaults): the text tokens and the solid danger fill. */
+const MUST_RESOLVE = ["--fg", "--fg-dim", "--code-surface", "--ok-fg", "--warn-fg", "--info-fg", "--danger-fg", "--danger-text", "--danger-fill"];
 
 const FLOORS = [
   { token: "--fg", against: "--bg", min: 4.5 },
@@ -182,6 +196,12 @@ const FLOORS = [
   { token: "--danger-fg", against: "--code-surface", min: 4.5 },
   { token: "--danger-text", against: "--code-surface", min: 4.5 },
 ];
+
+// Light scope paints a fixed WHITE label on the solid danger fill (the light
+// fill-text rules in tokens.css), so the fill itself must clear 4.5:1 against
+// white. `label` is a color expression the resolver evaluates, so the floor
+// reads as "this label on that fill".
+const LIGHT_FILL_FLOORS = [{ fill: "--danger-fill", label: "#ffffff", min: 4.5 }];
 
 type Violation = {
   kind: "unresolved" | "below";
@@ -229,6 +249,14 @@ function violations(css: string): Violation[] {
         out.push({ kind: "below", theme: t.id, token: f.token, against: f.against, ratio, min: f.min });
       }
     }
+    for (const f of LIGHT_FILL_FLOORS) {
+      const fill = color(f.fill);
+      if (!fill) continue;
+      const ratio = contrast(fill, evalColor(f.label, env));
+      if (ratio + 1e-9 < f.min) {
+        out.push({ kind: "below", theme: t.id, token: f.fill, against: f.label, ratio, min: f.min });
+      }
+    }
   }
   return out;
 }
@@ -256,21 +284,58 @@ const DARK_TEXT_ALIASES: [text: string, mid: string][] = [
   ["--danger-text", "--danger"],
 ];
 
-function darkTextDrift(css: string): string[] {
+type Theme = (typeof THEMES)[number];
+
+/**
+ * `aliases`: [derived, source] token pairs. Returns one string per catalog
+ * theme `pick` selects where the derived token does NOT resolve to the exact
+ * color its source does; empty = the derived tokens are pure aliases there.
+ */
+function aliasDrift(css: string, aliases: [derived: string, source: string][], pick: (t: Theme) => boolean): string[] {
   const out: string[] = [];
   for (const t of THEMES) {
-    if (t.light || t.id === "custom") continue; // custom is neither light nor a dark theme: no block, no palette to compare (the e2e spec covers it)
-    const env = envFor(css, { id: t.id, light: false });
-    for (const [text, mid] of DARK_TEXT_ALIASES) {
+    if (!pick(t)) continue;
+    const env = envFor(css, { id: t.id, light: Boolean(t.light) });
+    for (const [derived, source] of aliases) {
       const same =
-        env.has(text) &&
-        env.has(mid) &&
-        JSON.stringify(evalColor(env.get(text)!, env)) === JSON.stringify(evalColor(env.get(mid)!, env));
-      if (!same) out.push(`${t.id} ${text} ≠ ${mid}`);
+        env.has(derived) &&
+        env.has(source) &&
+        JSON.stringify(evalColor(env.get(derived)!, env)) === JSON.stringify(evalColor(env.get(source)!, env));
+      if (!same) out.push(`${t.id} ${derived} ≠ ${source}`);
     }
   }
   return out;
 }
+
+// Custom is neither light nor a dark theme: no block, no palette to compare (the e2e spec covers it).
+const isCatalogDark = (t: Theme) => !t.light && t.id !== "custom";
+
+const darkTextDrift = (css: string) => aliasDrift(css, DARK_TEXT_ALIASES, isCatalogDark);
+
+/**
+ * --danger-fill is a pure alias of --danger everywhere but the inheriting
+ * light themes: every dark theme takes the base default (a light hue leaking
+ * into it would recolor dark fills), and the paper / e-ink variants — which
+ * carry the light marker and so DO take the light default — re-pin it to the
+ * --danger they declare. The variant list is DERIVED from the stylesheet (the
+ * light themes whose own block declares --danger), never hand-copied.
+ */
+const declaresDanger = (css: string) => {
+  const ids = new Set<string>();
+  for (const b of rootBlocks(css)) {
+    if (!b.decls.some(([name]) => name === "--danger")) continue;
+    for (const s of b.selectors) {
+      const m = /^:root\.theme-([a-z0-9-]+)$/.exec(s);
+      if (m) ids.add(m[1]);
+    }
+  }
+  return ids;
+};
+
+const fillDrift = (css: string) => {
+  const own = declaresDanger(css);
+  return aliasDrift(css, [["--danger-fill", "--danger"]], (t) => isCatalogDark(t) || (Boolean(t.light) && own.has(t.id)));
+};
 
 describe("light-theme text contrast guard (foundation/tokens.css)", () => {
   const css = fs.readFileSync(SPA_TOKENS_PATH, "utf8");
@@ -283,12 +348,12 @@ describe("light-theme text contrast guard (foundation/tokens.css)", () => {
     expect(ids.size).toBeGreaterThan(0);
   });
 
-  it("every catalog theme except custom resolves the guarded text tokens", () => {
+  it("every catalog theme except custom resolves the guarded text tokens and the solid danger fill", () => {
     const unresolved = violations(css).filter((v) => v.kind === "unresolved").map(fmt);
     expect(unresolved).toEqual([]);
   });
 
-  it("every light theme meets the text contrast floors — no exceptions, no ledger", () => {
+  it("every light theme meets the text contrast floors, and its solid danger fill clears 4.5:1 under the white label — no exceptions, no ledger", () => {
     // Formatted so a failure names every offending theme, token and ratio in
     // ONE report instead of stopping at the first.
     expect(below(css).map(fmt)).toEqual([]);
@@ -355,5 +420,47 @@ describe("light-theme text contrast guard (foundation/tokens.css)", () => {
     expect(mutated, "mutation target present").not.toBe(css);
     const hit = below(mutated).filter((v) => v.token === "--danger-text").map((v) => v.theme);
     expect(hit).toEqual(expect.arrayContaining(["light", "shire-light", "solarized-light", "catppuccin-latte", "rose-pine-dawn", "kanagawa-lotus"]));
+  });
+
+  it("--danger-fill is the --danger a theme already painted in every dark theme, and in every light variant with a --danger of its own (fill rendering unchanged)", () => {
+    expect(fillDrift(css)).toEqual([]);
+  });
+
+  it("bites: without the light-scoped --danger-fill default every inheriting light theme falls back to the base mid-tone — 3.35:1 under the white label", () => {
+    const mutated = css.replace("--danger-fill: #b62333;", "");
+    expect(mutated, "mutation target present").not.toBe(css);
+    const hit = below(mutated).filter((v) => v.token === "--danger-fill");
+    expect(hit.map((v) => v.theme)).toEqual(
+      expect.arrayContaining(["light", "shire-light", "solarized-light", "catppuccin-latte", "rose-pine-dawn", "kanagawa-lotus"]),
+    );
+    // The variants never take the default: their own fill stays and clears.
+    for (const variant of ["paper", "paper-color", "eink", "eink-color"]) {
+      expect(hit.map((v) => v.theme), `${variant} keeps its own fill`).not.toContain(variant);
+    }
+    expect(fmt(hit.find((v) => v.theme === "light")!)).toBe("light --danger-fill on #ffffff = 3.35:1 (floor 4.5)");
+  });
+
+  it("bites: a light fill hue in the base default recolors every dark theme's solid danger fills", () => {
+    const mutated = css.replace("--danger-fill: var(--danger);", "--danger-fill: #b62333;");
+    expect(mutated, "mutation target present").not.toBe(css);
+    expect(fillDrift(mutated)).toEqual(
+      expect.arrayContaining(["dark --danger-fill ≠ --danger", "oled --danger-fill ≠ --danger", "hc --danger-fill ≠ --danger"]),
+    );
+  });
+
+  it("bites: dropping a variant's --danger-fill re-pin repaints that variant's fills with the light default", () => {
+    // One variant at a time: the offender list must name exactly the variant
+    // whose re-pin was removed, so a dropped pin can never hide behind another.
+    const pins: [variant: string, pinned: string, dropped: string][] = [
+      ["paper", "--danger-fg: #161616; --danger-fill: var(--danger);", "--danger-fg: #161616;"],
+      ["paper-color", "--danger) 70%, #000000); --danger-fill: var(--danger);", "--danger) 70%, #000000);"],
+      ["eink", "--danger: #000000; --danger-fg: #000000; --danger-fill: var(--danger);", "--danger: #000000; --danger-fg: #000000;"],
+      ["eink-color", "--danger-fg: var(--danger); --danger-fill: var(--danger);", "--danger-fg: var(--danger);"],
+    ];
+    for (const [variant, pinned, dropped] of pins) {
+      const mutated = css.replace(pinned, dropped);
+      expect(mutated, `${variant}: re-pin present to drop`).not.toBe(css);
+      expect(fillDrift(mutated), `${variant} without its re-pin`).toEqual([`${variant} --danger-fill ≠ --danger`]);
+    }
   });
 });

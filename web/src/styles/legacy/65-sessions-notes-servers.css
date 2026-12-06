@@ -171,14 +171,22 @@
    only — GPU-cheap on this transient dialog: no mask-image, no backdrop-filter,
    no per-element contain/content-visibility (AGENTS.md "Firefox/WebRender
    gotchas"). The solid confirm-go mirrors the existing .send-btn.stop danger
-   button (background: var(--danger); color: var(--danger-fg)). */
+   button (background: var(--danger-fill); color: var(--danger-fg)). Both of
+   its fills — at rest and :hover — and its own border ring ride --danger-fill,
+   the label-carrying danger fill: --danger's alias in every dark theme, a
+   darker red where a light theme inherits the light default (white on the
+   bright mid-tone reads 3.35:1). The :hover mix lightens by 15% --bg, so it
+   inherits that too; the ring is the same 70% mix with --border as before,
+   now of the fill — mixed from the mid-tone it sat as a light salmon halo
+   around the darkened button. The dialog's own border above stays on
+   --danger: that is the frame around the whole confirm, not the button. */
 .dialog.confirm.danger { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
 .dialog.confirm.danger .dialog-title { color: var(--danger-fg); }
 .dialog.confirm.danger .confirm-go {
-  background: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 70%, var(--border));
+  background: var(--danger-fill);
+  border-color: color-mix(in srgb, var(--danger-fill) 70%, var(--border));
   color: var(--danger-fg);
 }
-.dialog.confirm.danger .confirm-go:hover { background: color-mix(in srgb, var(--danger) 85%, var(--bg)); }
+.dialog.confirm.danger .confirm-go:hover { background: color-mix(in srgb, var(--danger-fill) 85%, var(--bg)); }
 
 

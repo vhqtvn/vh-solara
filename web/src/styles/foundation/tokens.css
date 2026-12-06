@@ -81,6 +81,17 @@
      rule further down). */
   --danger-text: var(--danger);
 
+  /* --danger-fill is the SOLID fill that carries a label (white in light
+     scope): the Stop button, the notification badge, the danger confirm
+     button, the update dialog's "may affect you" chip, the deleted-file status
+     chip. It aliases the mid-tone here, so every DARK theme paints the fill it
+     always painted; :root.theme-light-scoped overrides it with a darker red
+     (white on the bright mid-tone is only 3.35:1), and the paper / e-ink
+     variants re-pin it to their own mid-tone. Textless danger fills — dots,
+     bars, tints, borders — keep the mid-tone itself: nothing is read on them
+     and they must stay bright. */
+  --danger-fill: var(--danger);
+
   /* Elevation shadow tiers (popovers/menus → toast pills & dropdowns →
      dialogs/overlays), pure black at fixed alphas so every dark theme derives
      unchanged. --shadow-lg was byte-identical to a late :root definition in
@@ -466,6 +477,17 @@
      The paper / e-ink variants re-pin --danger-fg for their own inks, so this
      alias resolves per variant with no rule of its own. */
   --danger-text: var(--danger-fg);
+  /* The SOLID danger fill under its white label (see the base --danger-fill
+     note): the mid-tone's light sibling, darkened until white clears 4.5:1
+     with margin — 6.41:1, where the base #f85149 gives 3.35:1. Deliberately
+     the same ink as --danger-fg above (one danger red per light theme, text
+     and fills alike) and deliberately NOT the brighter #cf222e (5.36:1): the
+     danger confirm button's :hover mix (85% fill + 15% --bg) drops to
+     4.39–4.54:1 under its white label with that one and holds 4.98–5.16:1
+     with this. White is independent of the page, so one value serves every
+     inheriting light theme and the custom theme. The paper / e-ink blocks
+     below re-pin it to their own mid-tone. */
+  --danger-fill: #b62333;
   /* The dark-theme shadow alphas render as heavy grey blobs on a light page —
      soften the tiers (borders already carry most of the separation). */
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -486,14 +508,16 @@
    danger rust darkened 30% — the raw #a8503f reads <4.5:1 on the darker
    paper page and its tinted flats), and the SOLID --danger fills keep their
    light text via the explicit paper-scoped keeps in the danger-semantics
-   block below. */
+   block below. --danger-fill (the label-carrying fill) is re-pinned in each
+   block to the variant's own mid-tone: the light default above is for the
+   themes that inherit the bright base. */
 /* Paper: warm-grey page, near-black ink, fully grayscale — even status colours
    are greys, set apart only by darkness, like a monochrome e-reader. */
 :root.theme-paper {
   --bg: #f4f4f2; --bg-2: #e9e9e6; --border: #c2c2bf;
   --fg: #161616; --fg-dim: #5a5a58; --accent: #2b2b2b; --accent-2: #4d4d4d;
   --code-bg: #e9e9e6; --code-surface: #f4f4f2;
-  --danger: #161616; --danger-fg: #161616; --warn: #4d4d4d; --ok: #6b6b6b; --sel: #2b2b2b;
+  --danger: #161616; --danger-fg: #161616; --danger-fill: var(--danger); --warn: #4d4d4d; --ok: #6b6b6b; --sel: #2b2b2b;
   /* Status TEXT stays grayscale: the variant's own greys, not the light default hues. */
   --warn-fg: var(--warn); --ok-fg: var(--ok);
   --md-h1: #161616; --md-h2: #2b2b2b; --md-h3: var(--fg);
@@ -507,7 +531,7 @@
   --bg: #eceae2; --bg-2: #e2e0d6; --border: #c3c1b6;
   --fg: #24231f; --fg-dim: #6a685f; --accent: #4f7a8f; --accent-2: #9c6b52;
   --code-bg: #e2e0d6; --code-surface: #eceae2;
-  --danger: #a8503f; --danger-fg: color-mix(in srgb, var(--danger) 70%, #000000); --warn: #997b3a; --ok: #5f7e4f; --sel: #4f7a8f;
+  --danger: #a8503f; --danger-fg: color-mix(in srgb, var(--danger) 70%, #000000); --danger-fill: var(--danger); --warn: #997b3a; --ok: #5f7e4f; --sel: #4f7a8f;
   /* Status TEXT: the muted ok / warn hues darkened 30% — the same derivation
      as --danger-fg above (the raw hues measure 3.80:1 / 3.32:1 on this paper). */
   --ok-fg: color-mix(in srgb, var(--ok) 70%, #000000); --warn-fg: color-mix(in srgb, var(--warn) 70%, #000000);
@@ -535,7 +559,9 @@
      the white e-ink page = invisible. Each variant now defaults the token
      for flat TEXT (mono: ink; colour: the saturated danger hue), and the
      solid-fill consumers keep their light text via the explicit e-ink-scoped
-     rules in the danger-semantics block below. */
+     rules in the danger-semantics block below. --danger-fill, by contrast,
+     is the same for both families — an alias of each family's own mid-tone
+     — and is re-pinned in each block below beside that mid-tone. */
   --accent-fg: #ffffff;
   --bg-input: #ffffff; --bg-elev: #ffffff;
   /* Borders carry elevation here (see block comment); shadows only ghost. */
@@ -545,7 +571,7 @@
    apart only by darkness — there is no colour on a Carta panel. */
 :root.theme-eink {
   --border: #6e6e6e; --accent: #000000; --accent-2: #000000;
-  --danger: #000000; --danger-fg: #000000; --warn: #3a3a3a; --ok: #5e5e5e; --sel: #000000; --info: #4c4c4c;
+  --danger: #000000; --danger-fg: #000000; --danger-fill: var(--danger); --warn: #3a3a3a; --ok: #5e5e5e; --sel: #000000; --info: #4c4c4c;
   /* Status TEXT stays grayscale: the variant's own greys (same split as --danger-fg). */
   --warn-fg: var(--warn); --ok-fg: var(--ok); --info-fg: var(--info);
   --md-h1: #000000; --md-h2: #000000; --md-h3: #000000;
@@ -580,7 +606,7 @@
    saturated red-on-white (≥4.5:1), not the old invisible white-on-white. */
 :root.theme-eink-color {
   --border: #7a7a7a; --accent: #0b5cad; --accent-2: #b3431a;
-  --danger: #c0271b; --danger-fg: var(--danger); --warn: #9a6400; --ok: #2e7d32; --sel: #0b5cad;
+  --danger: #c0271b; --danger-fg: var(--danger); --danger-fill: var(--danger); --warn: #9a6400; --ok: #2e7d32; --sel: #0b5cad;
   /* Status TEXT follows the variant's saturated hues, like --danger-fg (5.13:1 / 5.00:1). */
   --ok-fg: var(--ok); --warn-fg: var(--warn);
   --md-h1: #b3431a; --md-h2: #0b5cad; --md-h3: #000000;
@@ -589,16 +615,20 @@
   --chat-user-bg: #eaf2fb; --chat-user-border: #9cc0e8;
 }
 
-/* Text on SOLID --danger fills, light themes: the Stop button, the
+/* Text on SOLID danger fills, light themes: the Stop button, the
    notification badge and the danger confirm button painted the light
    --danger-fg (a dark red) on the red fill — 1.91:1 in every theme that
-   inherits the light default. In light scope the text is white: 3.35:1
-   where the fill is the base mid-tone (under 4.5 — the fill cannot be
-   darkened, it is also dots and bars), 5.4–21:1 on the paper / e-ink
-   variants. White, not var(--bg): every inheriting light theme has an
+   inherits the light default. In light scope the text is white, and the
+   fill underneath is --danger-fill: 6.41:1 where the theme inherits the
+   base mid-tone (the light default darkens the fill; white on the mid-tone
+   itself is 3.35:1), 5.4–21:1 on the paper / e-ink variants, which keep
+   their own fill. White, not var(--bg): every inheriting light theme has an
    off-white or cream page background, so white reads at least as well
    (the background gave 2.79–3.35:1), and the label no longer follows a
    user-chosen custom background — a mid-grey one dropped it to ≈1.2:1.
+   (The update dialog's "may affect you" chip is a CSS Module — a hashed
+   class this file cannot name — and carries the same split in its own
+   module.)
    This rule sits in tokens.css — not beside the base rules in the legacy
    shards, which load later — and ABOVE the paper / e-ink keeps below,
    which keep winning by source order at equal specificity (they pin those

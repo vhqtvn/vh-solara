@@ -231,7 +231,7 @@
   justify-content: center;
 }
 .send-btn:disabled { opacity: 0.45; cursor: default; }
-.send-btn.stop { background: var(--danger); color: var(--danger-fg); }
+.send-btn.stop { background: var(--danger-fill); color: var(--danger-fg); }
 /* Queue button (sits next to Stop while busy): accent outline, not filled, to
    read as secondary to the primary Stop. */
 .send-btn.queue { background: transparent; color: var(--accent); border: 1px solid var(--accent); }

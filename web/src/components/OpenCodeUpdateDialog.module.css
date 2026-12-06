@@ -163,13 +163,27 @@
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--danger);
+  /* The label-carrying danger fill (foundation/tokens.css): --danger's alias
+     in every dark theme and in the paper / e-ink variants, a darker red where
+     a light theme inherits the light default. */
+  background: var(--danger-fill);
   color: var(--bg);
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
   vertical-align: middle;
+}
+
+/* Light scope: a fixed WHITE label on that fill. The page-coloured label read
+   2.79–3.35:1 on the bright mid-tone, and ≈1.2:1 on a mid-grey custom page.
+   The four paper / e-ink variants are excluded (the .msg-never light twin's
+   technique, legacy/50-chat-overlays.css): they keep their own --danger fill
+   and must look exactly as before, page-coloured label included. The rule
+   lives here and not beside the light fill-text rule in tokens.css because a
+   CSS Module hashes this class — that file cannot name it. */
+:global(:root.theme-light-scoped:not(.theme-paper):not(.theme-paper-color):not(.theme-eink):not(.theme-eink-color)) .mayAffect {
+  color: #ffffff;
 }
 
 /* Desktop/TUI are noise for a vh-solara operator (who drives OpenCode over its

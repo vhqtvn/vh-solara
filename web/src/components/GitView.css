@@ -37,7 +37,10 @@
   display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff;
 }
 .gitfile-status.added { background: var(--ok); }
-.gitfile-status.deleted { background: var(--danger); }
+/* The deleted chip carries a label (the white "D"), so its fill is the
+   label-carrying --danger-fill: --danger's alias in dark themes, darker in
+   light scope where white on the bright mid-tone read 3.35:1. */
+.gitfile-status.deleted { background: var(--danger-fill); }
 .gitfile-status.modified { background: var(--warn); }
 .gitfile-diff { border-top: 1px solid var(--border); }
 .gitfile-diff .vh-diff { border: 0; border-radius: 0; }

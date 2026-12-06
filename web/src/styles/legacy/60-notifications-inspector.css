@@ -9,7 +9,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--danger);
+  background: var(--danger-fill);
   color: var(--danger-fg);
   font-size: 10px;
   font-weight: 600;
