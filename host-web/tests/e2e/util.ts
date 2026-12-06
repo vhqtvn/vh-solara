@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Frame, type Page } from "@playwright/test";
 
 // Bridge wrappers. window.__host is installed by HostController in the BROWSER.
 // Each page.evaluate runs in the browser context, so it MUST inline the
@@ -1427,6 +1427,41 @@ export async function iframeSrcs(page: Page): Promise<string[]> {
   return page.locator("iframe.pane-iframe").evaluateAll((els) =>
     (els as HTMLIFrameElement[]).map((e) => e.src).filter((s) => s !== ""),
   );
+}
+
+/** The Playwright `Frame` of ONE pane's iframe, resolved by DOM IDENTITY — the
+ *  `iframe.pane-iframe` inside `[data-pane-id="<id>"]` — never by frame-list
+ *  order or by "first child frame whose URL looks real". `page.frames()` order
+ *  is NOT a pane mapping, so "the first real-URL child frame" can be ANY pane.
+ *  VERIFIED AGAINST SOURCE (Playwright 1.65.0, playwright-core
+ *  lib/coreBundle.js): `Frame.url()` returns `_url`, which a new-document
+ *  navigation assigns only as it COMMITS (`Page.frameNavigated` →
+ *  `frameCommittedNewDocumentNavigation`), so a sibling's `url()` turns real
+ *  when ITS document commits; `frames()` is frame-tree (attach) order. WHICH
+ *  same-site sibling commits first is load-dependent — INFERRED from the
+ *  history below, not source-verified.
+ *  History — not a standing fact about this tree: in CI run 47524411495 the
+ *  triple bare-Ctrl test drove a gesture meant for `panes()[0]` into whatever
+ *  `firstRealFrame` returned. OBSERVED in the retained trace: the host —
+ *  correctly — attributed the overlay to pane-2 (expected "pane-1", received
+ *  "pane-2"); the trace records no navigation events. INFERRED (consistent
+ *  with that attribution; a forced-order probe was REPORTED to reproduce it):
+ *  pane-2's document had committed while pane-1's had not yet AT THE PICK.
+ *  Resolving from the pane's own iframe element makes the driven frame and
+ *  the pane id ONE identity. Safe to call BEFORE the iframe's document
+ *  commits: Playwright keys a Frame by its DevTools frame id, which survives
+ *  that navigation. Callers still owe the frame their own readiness waits
+ *  (this returns as soon as the frame is addressable). */
+export async function paneFrame(page: Page, id: string): Promise<Frame> {
+  const handle = await page.locator(`[data-pane-id="${id}"] iframe.pane-iframe`).elementHandle();
+  if (!handle) throw new Error(`pane ${id}: no iframe.pane-iframe element`);
+  // A fresh iframe's content frame can attach an instant AFTER its element
+  // (Playwright's frame tree is fed by async CDP events) — poll, don't read once.
+  let frame: Frame | null = null;
+  await expect
+    .poll(async () => (frame = await handle.contentFrame()), { message: `pane ${id}: iframe content frame attached` })
+    .not.toBeNull();
+  return frame!;
 }
 
 // Host-theme contract — single-sourced from host-web/src/theme.ts (LS_KEY, the

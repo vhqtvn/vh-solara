@@ -112,7 +112,35 @@ function attachNet(page: Page) {
 }
 
 /** First real-server child frame in the host shell (after gate continuity, its
- *  URL is the SPA at localhost:8765/?… — NOT /auth/login). */
+ *  URL is the SPA at localhost:8765/?… — NOT /auth/login).
+ *
+ *  PANE-AGNOSTIC BY DESIGN. "First" is frame-tree (attach) order among the
+ *  child frames whose document has already COMMITTED its real URL at scan
+ *  time — the earliest such sibling, NOT necessarily panes()[0]'s iframe.
+ *  VERIFIED AGAINST SOURCE (Playwright 1.65.0, playwright-core
+ *  lib/coreBundle.js): `Frame.url()` returns `_url`, which a new-document
+ *  navigation assigns only as it COMMITS (`Page.frameNavigated` →
+ *  `frameCommittedNewDocumentNavigation`), so a sibling's `url()` turns real
+ *  when ITS document commits; `frames()` is frame-tree (attach) order. So
+ *  this returns the earliest sibling in frame-tree (attach) order whose
+ *  real-URL document has committed at scan time — commit ORDER between
+ *  siblings does not decide it (two committing between polls → the
+ *  earlier-attached one is returned even if it committed second). WHICH
+ *  sibling that is is load-dependent — INFERRED from the history below, not
+ *  source-verified.
+ *  History — not a standing fact about this tree: in CI run 47524411495 the
+ *  triple bare-Ctrl test drove its gesture through this helper while
+ *  expecting `panes()[0]`. OBSERVED in the retained trace: the host —
+ *  correctly — attributed the overlay to pane-2 (expected "pane-1", received
+ *  "pane-2"); the trace records no navigation events, and its first frame
+ *  capture after the pick holds a snapshot of pane-2's iframe and of no other
+ *  child frame. INFERRED (consistent with that capture; a forced-order probe
+ *  was REPORTED to reproduce it): pane-2's document had committed while
+ *  pane-1's had not yet AT THE PICK. Per-frame commit timing was NOT observed.
+ *  Only pane-agnostic callers may use it ("some real SPA is loaded"). A test
+ *  that drives a gesture into a pane's iframe and asserts on that pane's id
+ *  must resolve the frame FROM the id — H.paneFrame(page, id) — so the driven
+ *  frame and the expected id are ONE identity. */
 async function firstRealFrame(page: Page, timeout = 30000): Promise<Frame> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -352,9 +380,20 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
 
   test("real SPA triple bare-Ctrl gesture → host overlay opens for the source pane", async ({ page }) => {
     await page.goto("/");
-    const frame = await firstRealFrame(page);
-    await waitForSpaMounted(frame);
+    // ONE identity for the driven frame and the expected pane: the frame is
+    // resolved FROM the pane id (DOM identity — see firstRealFrame). History:
+    // in CI run 47524411495 this test drove the gesture through firstRealFrame
+    // while expecting panes()[0], and failed with expected "pane-1", received
+    // "pane-2". OBSERVED in the retained trace: the host — correctly —
+    // attributed the overlay to pane-2, i.e. to the iframe the gesture was
+    // actually driven into. INFERRED (the trace records no navigation events;
+    // consistent with that attribution, and a forced-order probe was REPORTED
+    // to reproduce it): the picked frame was pane-2's because pane-2's
+    // document had committed while pane-1's had not yet AT THE PICK.
+    // Per-frame commit timing was NOT observed.
     const id = await firstRealPaneId(page);
+    const frame = await H.paneFrame(page, id);
+    await waitForSpaMounted(frame);
     await waitForRealAlive(page, id);
     expect(await H.overlaySource(page), "overlay closed before the gesture").toBeNull();
 
@@ -411,9 +450,9 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
 
   test("real SPA 3-finger-tap gesture → host overlay opens for the source pane", async ({ page }) => {
     await page.goto("/");
-    const frame = await firstRealFrame(page);
-    await waitForSpaMounted(frame);
     const id = await firstRealPaneId(page);
+    const frame = await H.paneFrame(page, id);
+    await waitForSpaMounted(frame);
     await waitForRealAlive(page, id);
     expect(await H.overlaySource(page), "overlay closed before the gesture").toBeNull();
 
@@ -478,14 +517,22 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
 
   test("real SPA pointerdown → host activates the source pane (pane-activate round-trip)", async ({ page }) => {
     await page.goto("/");
-    const frame = await firstRealFrame(page);
+    const target = await firstRealPaneId(page);
+    const frame = await H.paneFrame(page, target);
     await waitForSpaMounted(frame);
     const ids = await H.panes(page);
     expect(ids.length, "seeded panes present").toBeGreaterThanOrEqual(2);
-    // firstRealFrame corresponds to panes()[0] (same DOM-order correspondence
-    // Slice 1's gesture tests rely on for their overlay-source assertion).
-    const target = ids[0];
-    const other = ids[1];
+    expect(ids, "pane list read still contains the driven pane").toContain(target);
+    // `target` came from an EARLIER bridge read (firstRealPaneId): derive the
+    // sibling BY IDENTITY from this read, never by position. `ids[1]` IS the
+    // target as soon as this read no longer lists the target first (pane order
+    // shifted between the two reads), and the test would then pass vacuously
+    // (focus + activate of the already-active pane are both no-ops, and both
+    // focused polls still pass).
+    const siblings = ids.filter((p) => p !== target);
+    expect(siblings.length, "a sibling pane exists to focus first").toBeGreaterThan(0);
+    const other = siblings[0];
+    expect(other, "sibling focused first is not the target").not.toBe(target);
     await waitForRealAlive(page, target);
 
     // Make the activation OBSERVABLE: focus a different pane first so the
@@ -582,9 +629,9 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
     page,
   }) => {
     await page.goto("/");
-    const frame = await firstRealFrame(page);
-    await waitForSpaMounted(frame);
     const id = await firstRealPaneId(page);
+    const frame = await H.paneFrame(page, id);
+    await waitForSpaMounted(frame);
     await waitForRealAlive(page, id);
     const before = (await H.survival(page, id))!;
 
@@ -638,9 +685,9 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
     page,
   }) => {
     await page.goto("/");
-    const frame = await firstRealFrame(page);
-    await waitForSpaMounted(frame);
     const id = await firstRealPaneId(page);
+    const frame = await H.paneFrame(page, id);
+    await waitForSpaMounted(frame);
     await waitForRealAlive(page, id);
 
     // Establish a KNOWN route state first (a valid select round-trip).
@@ -723,10 +770,11 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
     page,
   }) => {
     await page.goto("/");
-    const frame = await firstRealFrame(page);
+    const id = await firstRealPaneId(page);
+    const frame = await H.paneFrame(page, id);
     await waitForSpaMounted(frame);
     const ids = await H.panes(page);
-    const id = ids[0];
+    expect(ids, "pane list read still contains the driven pane").toContain(id);
     await waitForRealAlive(page, id);
 
     // Desktop-width precondition: the dock's docked/mobile-full split and the
@@ -734,7 +782,14 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
     // (min-width: 721px) media query (web/src/layout.ts isDesktop). Close the
     // sibling seeded panes so the survivor spans the full grid width (default
     // 1280px viewport), then settle the FLIP animation.
-    for (const other of ids.slice(1)) await H.closePane(page, other);
+    // Siblings are derived BY IDENTITY from this read (`id` came from an
+    // EARLIER bridge read) — never by position: `ids.slice(1)` excluded the
+    // driven pane only while pane order stayed stable across the two reads,
+    // and closing it would detach the frame every step below depends on.
+    const siblings = ids.filter((p) => p !== id);
+    expect(siblings.length, "sibling panes to close exist").toBeGreaterThan(0);
+    expect(siblings, "close list excludes the driven pane").not.toContain(id);
+    for (const other of siblings) await H.closePane(page, other);
     await H.waitForLayoutSettled(page);
     await expect
       .poll(() => frame.evaluate(() => matchMedia("(min-width: 721px)").matches), {
