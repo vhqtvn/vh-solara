@@ -38,7 +38,7 @@ machine-readable completion date (`YYYY-MM-DD`) in `Notes` for `done` /
 
 Older `done` and `cancelled` history lives under [docs/planning/archive/index.md](archive/index.md) and is meant for on-demand reading instead of auto-loading into the active backlog context.
 
-- [2026 Q4](archive/backlog-archive-2026-q4.md) - 9 done / 0 cancelled
+- [2026 Q4](archive/backlog-archive-2026-q4.md) - 10 done / 0 cancelled
 - [2026 Q3](archive/backlog-archive-2026-q3.md) - 107 done / 0 cancelled
 - [2026 Q2](archive/backlog-archive-2026-q2.md) - 12 done / 0 cancelled
 - [Undated](archive/backlog-archive-undated.md) - 1 done / 0 cancelled
@@ -104,7 +104,6 @@ Older `done` and `cancelled` history lives under [docs/planning/archive/index.md
 | P1-WEB-059 | done | WEB | Whole-data-flow verification pilot — S0/S1 calibration (c05cb914) and 5 slices (cd96e1c3 O1.1, 817f442 O1.2, 211d24f F3, 7818f4ce OB5, 8c050640 settle idempotence). End-to-end data flow verification across Go stream handler, wire SSE fixtures, and TypeScript cursor oracle. | build/coordination | 2026-11-07. DONE. Commits c05cb914 (S0/S1), cd96e1c3 (O1.1), 817f442 (O1.2), 211d24f (F3), 7818f4ce (OB5), 8c050640 (settle). Established mutant harness, real httptest bridge fixtures, two-class witness, and epoch-scoped oracle with edge-triggered lifetimes. Carried defers trigger-gated in holding area (see docs/ai/verification-infra.md). | researches/decisions/2026-11-07-whole-flow-verification-pilot.md |
 | P1-WEB-058 | done | WEB | Content-first UX — connection display (Card A, 20342cf) and receipt-bound send vocabulary (Card B, 251ab36). 1.5s grace period, quiet pill + 30s honest banner; retired routine reconnect toasts; send status Pending on device / Queued / Not sent reconnecting. | build/coordination | 2026-10-30. DONE. Commits 20342cf (Card A), 251ab36 (Card B). Reopened and settled A-F5 product decision cell (ConnectionToast.tsx:79-81); connection grade decoupled from delivery authority. Capture-3 confirmed residual 10-15s delay is phone radio wake. | researches/decisions/2026-10-29-pwa-resume-surge-diagnosis-and-cursor-fix.md |
 | P1-DOCS-004 | done | DOCS | PWA resume-surge diagnosis & cursor fix decision memo (f0b6ff1) + parked-design closure addendum (49812d4). | docs-steward | 2026-10-30. DONE. Commits f0b6ff1 (base memo), 49812d4 (evening addendum). Formally closed Positions A & C based on empirical capture evidence; documented trigger-gated reopen conditions. | researches/decisions/2026-10-29-pwa-resume-surge-diagnosis-and-cursor-fix.md |
-| P1-WEB-057 | done | WEB | Tree stream part_delta client opt-in (ad19da32). Opt tree stream into part_delta=1 replay negotiation, closing benign compatibility-fallback mis-flips. | build | 2026-10-30. DONE. Commit ad19da32. Tree stream now requests delta replay; delivery-neutral via empty sessions= egress filter; shared kill-switch reverts both streams if needed. | docs/ai/wire-protocols/part-append-streaming.md |
 
 ## Cancelled
 
