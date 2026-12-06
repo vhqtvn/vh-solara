@@ -3,16 +3,19 @@
    ARG-17). Scoped here, never in legacy.css (docs/ai/web-css-architecture.md).
 
    The caption sits in the GPU-hot chat-scroll surface, so this module is
-   layout and type properties only: nothing from the WebRender hot-pattern list
-   (AGENTS.md web-perf rules), no new token, no shadow, no motion. */
+   layout, type and selection properties only: nothing from the WebRender
+   hot-pattern list (AGENTS.md web-perf rules), no new token, no shadow, no
+   motion. */
 
 /* `RESPONSE` — an inert text SIBLING rendered immediately before the row's
-   landmark text part (never a wrapper around it). 10px above clears the Step
+   landmark text part (never a wrapper around it). The DOM text is `Response`;
+   `text-transform` prints it uppercased. 10px above clears the Step
    bookend / Activity rail that precedes the prose; 2px below tucks the caption
    against the `.md` it labels, so the two read as one block. 11px is the Step
    bookends' caption tier (Part.module.css); uppercase, weight 600 and the
-   letter-spacing carry the landmark, not colour, so it still reads in the
-   e-ink themes, where `--fg-dim` is a grey rather than a hue. */
+   letter-spacing carry the landmark, not colour — only an existing token —
+   so it still reads in the e-ink themes, where `--fg-dim` is a grey rather
+   than a hue. That holds by construction; no test renders it. */
 .proseLandmark {
   margin: 10px 0 2px;
   font-size: 11px;
@@ -20,4 +23,10 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--fg-dim);
+  /* A label, not prose. `.msg-parts` re-enables selection
+     (legacy/00-app-globals.css), so without this a selection-copy of the
+     answer picks up the word. Selection behaviour only — nothing paints.
+     Safari needs the prefixed form; the surrounding rules set both. */
+  -webkit-user-select: none;
+  user-select: none;
 }

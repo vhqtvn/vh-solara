@@ -1279,13 +1279,17 @@ describe("assistant run — follow-up pins (P2-WEB-059)", () => {
 // ---------------------------------------------------------------------------
 // S3a — the prose landmark (docs/ai/chat-activity-grouping.md, ARG-17).
 //
-// A `Response` caption labels the row's FIRST text part iff the row is a
-// continuation row (`run().slot.index > 0`) or an activity group precedes that
-// text in the row. It is an inert SIBLING rendered immediately before the
-// existing PartView — never a wrapper — so the `.md` host is never re-created.
-// The decision looks backward only: appending a part never adds, moves or
-// removes it. jsdom has no layout: these cases pin structure and node
-// identity, not the caption's look (the BEFORE|AFTER frames carry that).
+// A `Response` caption labels the row's first text part that can carry it —
+// not `synthetic`, and not a blank that a later text part has superseded —
+// iff the row is a continuation row (`run().slot.index > 0`) or an activity
+// group precedes that text in the row. It is an inert SIBLING rendered
+// immediately before the existing PartView — never a wrapper — so the `.md`
+// host is never re-created. The decision looks backward only. Appending a
+// part can bring the caption in once (the first text part mounting on a
+// tool-only row) or hand it over once, to a text part born after a
+// never-filled one; it never re-creates or toggles a mounted caption or its
+// `.md`. jsdom has no layout: these cases pin structure and node identity,
+// not the caption's look (the BEFORE|AFTER frames carry that).
 // ---------------------------------------------------------------------------
 describe("assistant run — prose landmark (S3a, ARG-17)", () => {
   const landmarks = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>("[data-prose-landmark]"));
@@ -1503,5 +1507,197 @@ describe("assistant run — prose landmark (S3a, ARG-17)", () => {
     expect(r.dataset.runPos).toBe("head");
     expect(landmarks(r)).toEqual([]);
     expect(mds(r)[0].isSameNode(md)).toBe(true);
+  });
+
+  /** A text part carrying the wire flag `synthetic: true` (opencode v1.18.14:
+   *  set only on parts of USER messages — prompt-input expansions and
+   *  reminders — so on an assistant row it is the defensive shape). */
+  const syntheticText = (id: string, text: string) => ({ ...mkTextPart(id, text), synthetic: true });
+  /** A tool-only row of turn u1, in flight (not settled). */
+  const toolOnly = (id: string) =>
+    mkAssistant(id, ["t1"], { t1: mkToolPart("t1", "bash", "ls") }, { parentID: "u1", time: { created: 5_000 } });
+
+  it("[10] a synthetic text part before the answer is stepped over — the ONE landmark sits before the real answer; both .md nodes are kept", async () => {
+    // A commit-review concern on S3a: the landmark picked the row's first
+    // text part by type alone, so an inert part could have taken the
+    // `Response` caption and left the real answer unlabelled.
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: round("a1", "u1", "bash", TOK_1, 1000, 2000),
+      a2: mkAssistant(
+        "a2",
+        ["x0", "x1"],
+        { x0: syntheticText("x0", "A synthetic notice."), x1: mkTextPart("x1", "The real answer.") },
+        { parentID: "u1" },
+      ),
+      // A row whose ONLY text is synthetic has nothing to label.
+      a3: mkAssistant(
+        "a3",
+        ["t", "x0"],
+        { t: mkToolPart("t", "read", "a.ts"), x0: syntheticText("x0", "Synthetic only.") },
+        { parentID: "u1" },
+      ),
+    });
+    await flush();
+    const r = row(container, "a2");
+    expect(r.dataset.runPos).toBe("continuation");
+    expect(mds(r).length).toBe(2);
+    const md0 = mds(r)[0];
+    const md1 = mds(r)[1];
+    // The notice keeps its own .md host with no caption before it; the
+    // answer carries the row's one caption.
+    expect(md0.previousElementSibling?.hasAttribute("data-prose-landmark")).not.toBe(true);
+    const mark = expectOneLandmarkBefore(r, 1);
+    expect(mark.previousElementSibling).toBe(md0);
+    const r3 = row(container, "a3");
+    expect(r3.dataset.runPos).toBe("continuation");
+    expect(mds(r3).length).toBe(1);
+    expect(landmarks(r3)).toEqual([]);
+    // An appended part re-renders the row: the same caption, the same .md
+    // nodes — nothing is re-created or toggled.
+    streamPart(SID, "a2", mkToolPart("t1", "bash", "ls"));
+    await flush();
+    expect(row(container, "a2")).toBe(r);
+    expect(mds(r).length).toBe(2);
+    expect(mds(r)[0]?.isSameNode(md0)).toBe(true);
+    expect(mds(r)[1]?.isSameNode(md1)).toBe(true);
+    expect(expectOneLandmarkBefore(r, 1).isSameNode(mark)).toBe(true);
+  });
+
+  it("[11] streaming: a text part born EMPTY on a tool-only row brings the caption at its birth — filling it keeps the SAME caption and .md node", async () => {
+    // Upstream publishes a text part empty (`text-start`) and appends deltas
+    // to that newest part alone. The part is never stepped over while it is
+    // empty: the caption is there from birth, and the first delta re-creates
+    // nothing. This is also the one way an APPEND adds the landmark — the
+    // first text part mounting on a tool-only row arrives with it.
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, { u1: mkUser("u1"), a1: toolOnly("a1") });
+    await flush();
+    const r = row(container, "a1");
+    expect(groups(r).length).toBe(1);
+    expect(mds(r)).toEqual([]);
+    expect(landmarks(r)).toEqual([]);
+    streamPart(SID, "a1", mkTextPart("x", ""));
+    await flush();
+    const md = mds(r)[0];
+    expect(md.classList.contains("md-stream")).toBe(true);
+    const mark = expectOneLandmarkBefore(r, 0);
+    expect(mark.previousElementSibling?.hasAttribute("data-activity")).toBe(true);
+    // The first delta lands: same caption element, same .md host, no toggle.
+    setState("messages", SID, "byId", "a1", "parts", "x", "text", "The answer, streaming");
+    await flush();
+    expect(row(container, "a1")).toBe(r);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0]?.isSameNode(md)).toBe(true);
+    expect(landmarks(r)[0]?.isSameNode(mark)).toBe(true);
+    expectOneLandmarkBefore(r, 0);
+  });
+
+  it("[12] streaming: the same on a continuation row — a text part born EMPTY is labelled from birth and keeps its caption and .md node as it fills", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: round("a1", "u1", "bash", TOK_1, 1000, 2000),
+      a2: mkAssistant("a2", ["s"], { s: mkStepPart("s", "step-start") }, { parentID: "u1", time: { created: 5_000 } }),
+    });
+    await flush();
+    const r = row(container, "a2");
+    expect(r.dataset.runPos).toBe("continuation");
+    expect(mds(r)).toEqual([]);
+    expect(landmarks(r)).toEqual([]);
+    streamPart(SID, "a2", mkTextPart("x", ""));
+    await flush();
+    const md = mds(r)[0];
+    const mark = expectOneLandmarkBefore(r, 0);
+    expect(kind(mark.previousElementSibling)).toBe("step-start");
+    setState("messages", SID, "byId", "a2", "parts", "x", "text", "The answer.");
+    await flush();
+    expect(row(container, "a2")).toBe(r);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0]?.isSameNode(md)).toBe(true);
+    expect(landmarks(r)[0]?.isSameNode(mark)).toBe(true);
+    expectOneLandmarkBefore(r, 0);
+  });
+
+  it("[13] a text part born EMPTY and never filled does not keep the caption — the next text part takes it over, and both .md nodes are kept", async () => {
+    // The degenerate shape the review named. Upstream appends only to the
+    // NEWEST text part, so once a later text part exists the blank can never
+    // fill: the caption must not stay over the blank.
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, { u1: mkUser("u1"), a1: toolOnly("a1") });
+    await flush();
+    const r = row(container, "a1");
+    // The blank is the row's newest text part: it carries the caption …
+    streamPart(SID, "a1", mkTextPart("x1", ""));
+    await flush();
+    const md1 = mds(r)[0];
+    expectOneLandmarkBefore(r, 0);
+    // … and keeps it through an appended tool (no toggle) …
+    streamPart(SID, "a1", mkToolPart("t2", "read", "a.ts"));
+    await flush();
+    expect(groups(r).length).toBe(2);
+    expect(mds(r).length).toBe(1);
+    expect(mds(r)[0]?.isSameNode(md1)).toBe(true);
+    expectOneLandmarkBefore(r, 0);
+    // … until the real answer is born. Then exactly one caption — after the
+    // second activity group, before the answer. The blank part has lost its
+    // own and keeps its .md host.
+    streamPart(SID, "a1", mkTextPart("x2", "The real answer."));
+    await flush();
+    expect(row(container, "a1")).toBe(r);
+    expect(mds(r).length).toBe(2);
+    expect(mds(r)[0]?.isSameNode(md1)).toBe(true);
+    const mark = expectOneLandmarkBefore(r, 1);
+    expect(mark.previousElementSibling).toBe(groups(r)[1]);
+    expect(mds(r)[0].previousElementSibling).toBe(groups(r)[0]);
+  });
+
+  it("[14] a loaded row [blank text, answer] labels the answer — whitespace-only counts as blank", async () => {
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: round("a1", "u1", "bash", TOK_1, 1000, 2000),
+      a2: mkAssistant(
+        "a2",
+        ["x1", "x2"],
+        { x1: mkTextPart("x1", " \n"), x2: mkTextPart("x2", "The real answer.") },
+        { parentID: "u1" },
+      ),
+    });
+    await flush();
+    const r = row(container, "a2");
+    expect(r.dataset.runPos).toBe("continuation");
+    expect(mds(r).length).toBe(2);
+    const md1 = mds(r)[0];
+    const md2 = mds(r)[1];
+    const mark = expectOneLandmarkBefore(r, 1);
+    expect(mark.previousElementSibling).toBe(md1);
+    expect(mds(r)[0]?.isSameNode(md1)).toBe(true);
+    expect(mds(r)[1]?.isSameNode(md2)).toBe(true);
+  });
+
+  it("[15] the boundary — a blank that is still the row's NEWEST text part is never stepped over, even on a settled row (current behaviour, a known limit)", async () => {
+    // The rule keys on "a later text part exists", never on settledness:
+    // `settled()` has a POSITIONAL disjunct (a row that is not the newest
+    // renders settled), so keying on it would take the caption from a part
+    // that is still streaming and bring it back at the first delta — a toggle.
+    // The cost is this shape: a row that ended before its first delta (an
+    // empty stop) keeps a settled blank as its only text, and a settled blank
+    // renders NO `.md` at all (splitMermaid yields no segment for ""), so the
+    // caption sits alone. Pinned as the CURRENT behaviour so that changing it
+    // is a deliberate step — a known limit in the docs, not a goal.
+    const { container } = await mountChatView(SID);
+    seedMessages(SID, {
+      u1: mkUser("u1"),
+      a1: round("a1", "u1", "bash", TOK_1, 1000, 2000),
+      a2: mkAssistant("a2", ["x"], { x: mkTextPart("x", "") }, { parentID: "u1" }),
+    });
+    await flush();
+    const r = row(container, "a2");
+    expect(r.dataset.runPos).toBe("continuation");
+    expect(mds(r)).toEqual([]);
+    expect(landmarks(r).length).toBe(1);
+    expect(landmarks(r)[0].parentElement).toBe(partsOf(r));
   });
 });

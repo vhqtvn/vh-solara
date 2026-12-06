@@ -98,6 +98,11 @@ export function groupParts(m: any): RenderItem[] {
   return items;
 }
 
+// A text part that holds prose. Whitespace-only counts as empty — the same
+// test the daemon applies to a text part (messageHasContent,
+// pkg/state/reducers.go). Used by the prose landmark below.
+const hasProse = (text: unknown): boolean => typeof text === "string" && text.trim() !== "";
+
 // The run-level context a row renders under is `RunView` (assistantRun.ts):
 // one disclosure state per assistant TURN, owned by ChatView and keyed by the
 // turn's parentID (non-contiguous blocks of one turn share it). A multi-row
@@ -191,27 +196,62 @@ export function MessageParts(props: {
       tail && carrier !== null && part.id === carrier ? { text: tail, title: elapsedTailTitle(tail) } : undefined;
   });
   // The prose landmark (S3a — docs/ai/chat-activity-grouping.md, ARG-17): the
-  // id of the row's FIRST text part when that text is the model's answer to
-  // activity rather than the row's opening. It is labelled iff
+  // id of the row's FIRST text part that can carry the caption, when that
+  // text is the model's answer to activity rather than the row's opening.
+  // It is labelled iff
   //   - this is a continuation row (`slot.index > 0`: the row exists only
   //     because the model continued after a tool round-trip), OR
   //   - an activity group precedes that text in this row.
-  // A plain answer (`step-start, text, step-finish`), a lone inline Thinking
-  // followed by text, and a head row whose text opens the row stay unlabelled.
-  // Looks BACKWARD only, over the text's predecessors in `items()`: appending
-  // a part can never add, move or remove the landmark (a `tool → text → tool →
-  // text` row labels its first text alone — a known limit, pinned). At most
-  // one landmark per row. It also reads the run slot, so an older-row prepend
-  // that turns a head row into a continuation row adds the landmark ONCE, to
-  // text that is already mounted — a one-time insert, never a toggle. The
-  // render puts an inert SIBLING before the existing PartView, never a
-  // wrapper: the `.md` host, the stream engine and the caret are untouched.
+  // On a head or standalone row a plain answer (`step-start, text,
+  // step-finish`), a lone inline Thinking followed by text, and a text that
+  // opens the row stay unlabelled; on a continuation row those same shapes
+  // are labelled.
+  //
+  // Which text part counts as "first" — two kinds are stepped over:
+  //   - a `synthetic` part. The flag is a wire property of a text part, set
+  //     when the part is created and never changed, so reading it cannot
+  //     toggle the caption. At opencode v1.18.14 every writer attaches it to
+  //     USER messages (prompt-input expansions, reminders); no assistant-side
+  //     writer sets it, so this is defensive.
+  //   - a part that is still BLANK once a later text part of the row exists.
+  //     Upstream publishes a text part EMPTY (`text-start`), then appends
+  //     deltas to that newest part ALONE (`text-delta` targets
+  //     ctx.currentText — session/processor.ts), so an older text part is
+  //     never filled afterwards: blank and superseded means it stays empty.
+  //     The row's NEWEST text part is never stepped over — it is the one that
+  //     may still be streaming, so it gets its caption from birth while it is
+  //     still empty (the normal case), and its text is deliberately NOT read.
+  //     A superseded part's text IS read; that text is final by then (the
+  //     daemon's authoritative snapshot precedes any later part's birth, and
+  //     the SPA drains buffered appends before a non-append frame).
+  // Looks BACKWARD only, over the text's predecessors in `items()`. At most
+  // one landmark per row (a `tool → text → tool → text` row labels its first
+  // text alone — a known limit, pinned). What an appended part can do: bring
+  // the landmark in once (the first text part mounting on a tool-only row
+  // arrives WITH its caption) and, if it is a text part born after a never-
+  // filled one, take the caption over once, at its own birth. Apart from that
+  // one-time hand-over from a part that never filled to the next text part,
+  // it never re-creates or toggles a mounted caption or the `.md` it labels
+  // (in the hand-over both `.md` hosts stay; only the caption moves). The memo
+  // also reads the run slot, so an older-row prepend that turns a head row
+  // into a continuation row adds the landmark ONCE, to text that is already
+  // mounted — a one-time insert, never a toggle. The render puts an inert
+  // SIBLING before the existing PartView, never a wrapper: the `.md` host,
+  // the stream engine and the caret are untouched.
   const proseLandmarkId = createMemo<string | null>(() => {
+    const rowItems = items();
     const continuation = run().slot.index > 0;
+    // The row's newest text part — the only one that may still be streaming.
+    let newestTextId: string | null = null;
+    for (const it of rowItems) if (it.kind === "part" && it.part.type === "text") newestTextId = it.part.id;
     let activityBefore = false;
-    for (const it of items()) {
+    for (const it of rowItems) {
       if (it.kind === "activity") activityBefore = true;
-      else if (it.part?.type === "text") return continuation || activityBefore ? it.part.id : null;
+      else if (it.part?.type === "text") {
+        if (it.part.synthetic) continue;
+        if (it.part.id !== newestTextId && !hasProse(it.part.text)) continue;
+        return continuation || activityBefore ? it.part.id : null;
+      }
     }
     return null;
   });

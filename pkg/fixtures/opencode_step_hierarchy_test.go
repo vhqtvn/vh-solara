@@ -268,8 +268,8 @@ func TestStepHierarchySeedShape(t *testing.T) {
 	if r["end"].(float64)-r["start"].(float64) != 31000 {
 		t.Fatalf("sha1 reasoning duration = %vms, want 31000ms", r["end"].(float64)-r["start"].(float64))
 	}
-	// Turn B: the second step-finish exists (the "round" wording) and the
-	// row carries exactly two step-starts.
+	// Turn B: one row with two step pairs, so the row carries exactly two
+	// step-starts.
 	if n := countParts(msgs[mustMessage(t, msgs, "shb1")], "step-start"); n != 2 {
 		t.Fatalf("shb1 step-start count = %d, want 2", n)
 	}

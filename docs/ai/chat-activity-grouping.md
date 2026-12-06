@@ -202,7 +202,7 @@ landmark — the rule is below the table):
 | `step-start, reasoning, tool, step-finish` | ONE activity group (chips inside the shared disclosure) | — (no prose) |
 | `step-start, reasoning, step-finish` (think, then answer) | all inline — unchanged | — (no prose) |
 | `step-start, text, step-finish` (plain answer) | inline chips around the prose — unchanged | only on a continuation row |
-| `step-start, text, tool, step-finish` | inline start chip → prose → ONE activity group (tool + finish chip inside) | none — the prose opens the row |
+| `step-start, text, tool, step-finish` | inline start chip → prose → ONE activity group (tool + finish chip inside) | only on a continuation row — no activity group precedes the prose, so a head or standalone row gets none |
 
 Step chips are bookkeeping markers, not activity: the control's badge counts
 tools + reasoning only.
@@ -218,26 +218,67 @@ rather than the row's opening:
 > only because the model continued after a tool round-trip), **or** an activity
 > group precedes that text in the row.
 
+- WHICH text part carries it: the row's first text part that is neither
+  `synthetic` nor blank-and-superseded.
+  - `synthetic` (`part.synthetic`, an optional boolean on the wire part —
+    `refs/opencode/packages/schema/src/v1/session.ts:106`) is stepped over. In
+    the pinned snapshot, opencode v1.18.14, every writer of that flag attaches
+    it to a USER message (Read-tool file expansions, plan reminders, compaction
+    continuations), so no writer there sets it on an assistant text part. The
+    writer sites at v1.19.6 are unverified, so the skip is defensive — but the
+    flag is fixed from the part's birth, so skipping it can never toggle.
+  - BLANK (empty or whitespace-only) AND superseded — no longer the row's
+    newest text part — is stepped over too. Upstream publishes a text part
+    EMPTY and appends deltas to it
+    (`refs/opencode/packages/opencode/src/session/processor.ts:486-510`),
+    and only the newest open text part of a message ever receives a delta: a
+    blank text part that a later one has superseded will stay blank for good.
+    The row's NEWEST text part is never stepped over — it may be streaming —
+    and gets the caption from birth, before its first token.
 - At most one per row. `tool → text → tool → text` labels its first text
   alone — a known limit, pinned below.
-- A plain answer (`step-start, text, step-finish`) on a head or standalone
-  row, a lone inline `Thinking` followed by text, and a head row whose text
-  opens the row stay unlabelled.
+- A second limit, kept on purpose: a row whose ONLY text part is blank keeps
+  the caption. "Blank for good" is knowable only for a superseded part; the
+  newest text part is labelled from birth and never re-judged — apart from the
+  one-time hand-over the next bullet names, from a part that never filled to
+  the next text part — so a row aborted before its first token settles with
+  the caption over no prose at all (a settled blank text part renders no
+  `.md`).
+- On a head or standalone row these stay unlabelled: a plain answer
+  (`step-start, text, step-finish`), a lone inline `Thinking` followed by
+  text, and a row whose text opens the row. The same shapes on a
+  CONTINUATION row are labelled — there the row exists only because the model
+  continued after a tool round-trip.
 - The caption is an inert **sibling** (`[data-prose-landmark]`, `aria-hidden`,
   no role, nothing focusable) rendered immediately before the existing
   `PartView` — never a wrapper: the `.md` host, the stream engine and the
   caret are untouched, and `groupParts` membership, keys and order are
   unchanged. Copy and inspect are not affected (nothing scrapes `.msg-parts` /
   `.md`).
-- The decision looks **backward only**, so appending a part can never add,
-  move or remove the landmark. The rule is an iff, not a latch: it also reads
-  the run slot, so an older-row prepend that turns a head row into a
-  continuation row adds the landmark once to text that is already mounted, and
-  a head removal that makes that row the head again takes it back — each a
-  one-time change of the row's position, never a toggle under append.
-- Look: uppercase, weight 600 and letter-spacing carry the caption, not
-  colour, so it reads in the e-ink themes too. The rule lives in
-  `web/src/components/chat/MessageParts.module.css`.
+- The decision looks **backward only**. What that buys: apart from the one-time
+  hand-over from a part that never filled to the next text part (unit case
+  [13]), an already-mounted caption and the `.md` it labels are never
+  re-created or toggled by ordinary streaming appends — the landmark id never
+  depends on what is appended AFTER the text, so a later tool (or a later
+  text) leaves the caption and the `.md` node as they are. Appending can still
+  bring the caption in ONCE: the first text part mounting on a tool-only row
+  adds it (present from that part's birth), and a blank text part that never
+  filled hands it over to the next text part, once, when that part is born —
+  the exception named above: the caption leaves the blank for the answer, and
+  both `.md` hosts stay. The rule is an iff, not a latch: it also reads the run
+  slot, so an older-row prepend that turns a head row into a continuation row
+  adds the landmark once to text that is already mounted, and a head removal
+  that makes that row the head again takes it back — each a one-time change of
+  the row's position, never a toggle under append.
+- Look: the DOM text is `Response`; CSS uppercases it, so the caption READS
+  `RESPONSE` — the docs print it that way. Uppercase, weight 600 and
+  letter-spacing carry the caption, not colour, so it reads in the e-ink
+  themes too: that holds by construction (type properties, plus the existing
+  `--fg-dim` token, which the e-ink themes define as a grey) — no test
+  renders the caption under an e-ink theme. `user-select: none` keeps the
+  word out of a selection-copy of the answer — that holds by construction too:
+  no test exercises a real selection across a rendered landmark. The rule
+  lives in `web/src/components/chat/MessageParts.module.css`.
 
 **Presentation — Step bookends.** A Step marker is a *bookend*, not a box.
 Wherever it renders — inside the rail, or inline outside it — it is a
@@ -445,7 +486,7 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 | ARG-14 | ONE row with several activity stretches keeps ONE control for the whole row: every stretch discloses together, the prose between them stays visible and in place, the badge counts the whole row | `ChatViewAssistantRun.test.tsx` ("ONE row with several activity stretches"). Since S3a that row's prose carries the prose landmark (an activity group precedes it — ARG-17); the prose still stays visible and in place |
 | ARG-15 | the elapsed tail's TOOLTIP: the tail is the only wrapped part of a Step chip — an inert, class-less `span` that carries the scope on the app's own tooltip carrier, `data-tip` (`web/src/components/Tooltip.tsx`; never a non-empty native `title`): `message elapsed` settled / `message running` in flight (`assistantRun.elapsedTailTitle`, its only source; never empty, never the visible text) — present ONLY on the row's elapsed carrier (which may be a `step-start`: an unpaired start in an in-flight row). PARENT-TITLE BLOCK: the tail's native `title` is present and empty (`title=""`), so the marker root's own non-empty `title` (the whole label, INV-7) does not show over the app's bubble when the tail is hovered; `data-kind` is unchanged. The block is asserted structurally only (a native tooltip is browser UI that no headless run can observe). The tail gets no class, no `tabindex` and no `aria-label`, so it has no keyboard-reachable tooltip and exposes nothing to a screen reader (pointer hover on a hover-capable device, or the `?` inspector on touch); no CSS targets the span | `assistantRun.test.ts` (`elapsedTailTitle`); `ChatViewAssistantRun.test.tsx` (the carrier's tail span, its `data-tip` and its empty `title`, settled and in flight; a `step-start` carrier; the non-carrier with no span; the tail following its label when the row settles); `assistant-run.spec.ts` (`expectTailTooltip` — the structure; `expectTailTipOnHover` — a real `hover()` shows the app's bubble, default desktop context) |
 | ARG-16 | label columns align: inside an Activity group, `Thinking`, every tool name and every Step label start at the same x; a Step marker is a borderless caption (in the rail and inline) that shrinks to its content and wraps, never truncates; the rail is unchanged | `assistant-run.spec.ts`, and only for what it measures: `expectOneLabelColumn` — INSIDE an Activity group, the `left` of the Thinking label, the tool label and the Step labels agree within 1px (real layout, default desktop and 390px contexts; jsdom has no layout, so no unit test); `expectChipReadable` — a Step label is not clipped (a rail chip and the single-row inline finish chip). NOT automated — by inspection and the S2 BEFORE|AFTER frames only: the borderless caption, shrink-to-content, the inline column's position, and the unchanged rail |
-| ARG-17 | prose landmark: at most ONE inert `[data-prose-landmark]` caption (`RESPONSE`, `aria-hidden`, no role, nothing focusable) per row, a SIBLING immediately before the row's first text part — never a wrapper, the `.md` stays a direct child of `.msg-parts`; present iff the row is a continuation row (`slot.index > 0`) OR an activity group precedes that text; backward-looking, so an appended part never adds, moves or removes it and the labelled `.md` host is never re-created; a plain answer, a lone inline Thinking and a head row whose text opens the row stay unlabelled; an older-row prepend that turns a head row into a continuation row adds it once to already-mounted text, and a head removal takes it back | `ChatViewAssistantRun.test.tsx` ("prose landmark (S3a)", cases 1–9). jsdom has no layout: the caption's LOOK is not unit-tested — it is the BEFORE|AFTER frames' to judge, and adoption is an operator decision |
+| ARG-17 | prose landmark: at most ONE inert `[data-prose-landmark]` caption (DOM text `Response`, uppercased by CSS, `aria-hidden`, no role, nothing focusable) per row, a SIBLING immediately before the row's landmark text part — never a wrapper, the `.md` stays a direct child of `.msg-parts`; present iff the row is a continuation row (`slot.index > 0`) OR an activity group precedes that text; the landmark text part is the row's first text part that is neither `synthetic` nor blank-and-superseded, and the row's newest text part gets the caption from birth; backward-looking: an already-mounted caption and its `.md` host are never re-created or toggled by appends (the first text mounting on a tool-only row adds it once; a blank, superseded text part hands it over once); on a head or standalone row a plain answer, a lone inline Thinking and a row whose text opens the row stay unlabelled; an older-row prepend that turns a head row into a continuation row adds it once to already-mounted text, and a head removal takes it back | `ChatViewAssistantRun.test.tsx` ("prose landmark (S3a, ARG-17)", cases 1–15: the row shapes, the streaming keeps, the prepend / removal trace, synthetic skipped, born-empty labelled from birth, blank-then-answer, the newest-blank boundary). jsdom has no layout: the caption's LOOK is not unit-tested — it is the BEFORE|AFTER frames' to judge, and adoption is an operator decision; e-ink readability holds by construction, with no test |
 
 ## Performance notes
 
@@ -467,10 +508,13 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
   content-visibility.
 - The prose landmark is one static text node per labelled row, and an
   unlabelled row gains no node at all (the conditional renders nothing). The
-  landmark memo is O(items of the row) and re-evaluates only when `items()` or
-  the run slot changes — never per token, because it reads no part text. Its
-  one rule (`chat/MessageParts.module.css`) is layout and type only: margin,
-  font size, weight, letter-spacing, text transform and an existing token.
+  landmark memo is O(items of the row) and re-evaluates when `items()` or the
+  run slot changes — never per token: it reads a text part's text only for a
+  part that is no longer the row's newest text part (final text, never
+  streamed again), never the streaming part's. Its one rule
+  (`chat/MessageParts.module.css`) is layout, type and selection only: margin,
+  font size, weight, letter-spacing, text transform, `user-select` and an
+  existing token.
 
 ## Not in scope (deliberate)
 
@@ -479,4 +523,5 @@ info bytes: `info.parentID` reaches the SPA with no Go or types change.
 - No cross-step or per-run token totals.
 - No Go aggregator / store change.
 - No second landmark in a multi-prose row: `tool → text → tool → text` labels
-  its first text alone (the known limit under "The prose landmark").
+  one text part alone — the first that can carry the caption (the known limit
+  under "The prose landmark").
