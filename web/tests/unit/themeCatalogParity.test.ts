@@ -251,10 +251,32 @@ function rootBlocks(css: string): RootBlock[] {
 }
 
 /**
+ * Every BLOCK at-rule header of comment-stripped CSS, counted by a method
+ * that shares no code with atRuleBodies(): an at-keyword opening a prelude —
+ * at the start of the file or right after `{`, `}` or `;` — followed by a
+ * block. The brace is LOOKED BEHIND, never consumed: a consuming `[{};]`
+ * swallowed the `{` that opens an at-rule nested directly inside another
+ * block, so that header — which follows it — went uncounted, and the "not
+ * vacuous" comparison below would have raised a false alarm on the pass's
+ * first nested at-rule. (String-blind: a string literal that itself contains
+ * `@media … {` over-counts and fails the comparison — loudly, the right
+ * direction.)
+ */
+const atRuleHeaders = (css: string) => [...css.matchAll(/(?:^|(?<=[{};]))\s*(@[-a-zA-Z]+)[^{};]*\{/g)].map((m) => m[1]);
+
+/**
  * The body text of every block at-rule (`@media { … }`, `@keyframes { … }`,
  * nested ones included) in comment-stripped CSS: the text between the braces
- * of a block whose prelude starts with `@`. String literals are skipped, so a
- * brace inside `content: "{"` cannot change the nesting.
+ * of a block whose prelude starts with `@`. A block is classified by its OWN
+ * prelude — the text since the last `{`, `}` or `;` — so an at-rule opened
+ * inside another block (an at-rule or a plain rule) is collected on its own,
+ * and its text is part of the enclosing at-rule's body as well: a `:root`
+ * nested at any depth lands in at least one collected body. String literals
+ * are skipped — closing quote INCLUDED — so a brace inside `content: "{"`
+ * cannot change the nesting. (The closing quote used to be left under the
+ * loop cursor and re-entered as an OPENING one, which swallowed every
+ * at-rule after the file's first string literal; the "not vacuous" test
+ * below keeps that from coming back unnoticed.)
  */
 function atRuleBodies(css: string): string[] {
   const out: string[] = [];
@@ -263,10 +285,14 @@ function atRuleBodies(css: string): string[] {
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
     if (c === '"' || c === "'") {
-      while (i + 1 < css.length && css[i + 1] !== c) i += css[i + 1] === "\\" ? 2 : 1;
-      continue; // past the closing quote
+      i++;
+      while (i < css.length && css[i] !== c) i += css[i] === "\\" ? 2 : 1;
+      continue; // `i` is ON the closing quote; the loop's i++ steps past it
     }
     if (c === "{") {
+      // Classified by its OWN prelude: an at-rule nested in any block (an
+      // at-rule or a plain rule) is an at-rule frame of its own, so its body
+      // is collected too.
       stack.push({ atRule: css.slice(preludeFrom, i).trim().startsWith("@"), bodyFrom: i + 1 });
       preludeFrom = i + 1;
     } else if (c === "}") {
@@ -514,6 +540,8 @@ describe("theme catalog ↔ palette VALUE parity guard", () => {
     // harmless only while none of them nests a :root selector. The moment
     // one does, the block parser would read it as unconditional and the
     // model below would be silently wrong, so this fails first, loudly.
+    // (It says something only if atRuleBodies really collects those bodies
+    // — asserted by the "not vacuous" test right below.)
     const nested = atRuleBodies(strip(spaPass)).filter((body) => body.includes(":root"));
     expect(nested, "a :root selector inside an at-rule of legacy/80-professional-pass.css").toEqual([]);
   });
@@ -525,6 +553,90 @@ describe("theme catalog ↔ palette VALUE parity guard", () => {
     // … which matters, because the block parser cannot: it would resolve --a
     // to 2 for every user, unconditionally.
     expect(envFor(conditional, (s) => s === ":root.theme-dark").get("--a")).toBe("2");
+  });
+
+  it("the pass precondition is not vacuous: atRuleBodies accounts for every at-rule in the real pass", () => {
+    // The precondition above can only catch a nested :root if the tokeniser
+    // actually reaches the at-rules. It used not to: it stopped one character
+    // short of a closing quote, the loop re-entered that quote as an OPENING
+    // one and swallowed everything up to the next quote as string content —
+    // so on the real pass (its first string literal, [role="button"], sits
+    // above the first at-rule) it collected ZERO at-rule bodies and the
+    // precondition passed on nothing. This counts the at-rule headers by a
+    // method that shares no code with the tokeniser (atRuleHeaders, above)
+    // and expects one collected body per header. (String-blind on purpose:
+    // a string literal that itself contains `@media … {` over-counts and
+    // fails here — loudly, which is the right direction.)
+    const stripped = strip(spaPass);
+    const headers = atRuleHeaders(stripped);
+    expect(headers.length, "the pass still carries block at-rules").toBeGreaterThan(0);
+    expect(atRuleBodies(stripped), `${headers.length} at-rule headers: ${headers.join(", ")}`).toHaveLength(headers.length);
+  });
+
+  it("bites: a string literal BEFORE an at-rule does not hide that at-rule's :root selector", () => {
+    // The shape of the real pass: a string literal in an ordinary rule,
+    // then an at-rule nesting a root block. The precondition must report it.
+    const quoted = [
+      ':where(a, input, [role="button"]):focus-visible { outline: 2px solid var(--accent); }',
+      "@media (prefers-color-scheme: dark) {",
+      "  :root.theme-dark { --a: 2; }",
+      "}",
+    ].join("\n");
+    expect(atRuleBodies(quoted), "the at-rule body is collected").toHaveLength(1);
+    expect(atRuleBodies(quoted).filter((body) => body.includes(":root"))).toHaveLength(1);
+  });
+
+  it("atRuleBodies reads every block at-rule — nesting included — and nothing a string literal contains", () => {
+    const css = [
+      ":root { --a: 1; }", // no at-rule here
+      '.x[role="button"] { content: "{"; }', // double-quoted, a brace inside
+      ".y::after { content: '}'; }", // single-quoted
+      '.z::after { content: "a\\\"}"; }', // an escaped quote inside the literal
+      "@media (max-width: 760px) { .a { color: red } }", // one level
+      "@supports (display: grid) { @media print { .b { color: blue } } }", // an at-rule nested in an at-rule, no :root inside: two bodies
+      "@supports (hover: hover) { @media print { :root { --c: 3 } } }", // nested again, AROUND a root block: two bodies, each carrying :root
+      '@import url("x.css");', // blockless: no body
+    ].join("\n");
+    // One body per BLOCK at-rule, pushed as its block closes (so a nested
+    // at-rule's body precedes its parent's — the consumers only filter; the
+    // list is sorted here anyway). Plain rules contribute no body, and an
+    // outer at-rule's body is the whole text it encloses.
+    expect(atRuleBodies(css).map((body) => body.trim()).sort()).toEqual([
+      ".a { color: red }", // the @media (max-width) body is its only child
+      ".b { color: blue }", // @media print
+      ":root { --c: 3 }", // the nested @media print body
+      "@media print { .b { color: blue } }", // the @supports (display) body is the inner @media
+      "@media print { :root { --c: 3 } }", // the @supports (hover) body likewise
+    ]);
+    // What the precondition consumes: a :root nested TWO at-rules deep is
+    // reported — twice over, in the nested at-rule's own body and in the
+    // enclosing one. (The top-level :root above sits in no at-rule body.)
+    expect(atRuleBodies(css).filter((body) => body.includes(":root"))).toHaveLength(2);
+  });
+
+  it("the header count and atRuleBodies agree on a nested at-rule too — the pass growing one is no false alarm", () => {
+    // The "not vacuous" test equates two independent counts on the real pass.
+    // They must stay equal once an at-rule sits inside another block: the
+    // counter reads its header (an at-keyword right after `{`, `}` or `;`),
+    // and the tokeniser collects its body on its own, by its own prelude —
+    // one header, one body. Same shape as the pass: a string literal above
+    // the at-rules, plain rules and a keyframes block between them.
+    const css = strip(
+      [
+        ':where(a, input, [role="button"]):focus-visible { outline: 2px solid var(--accent); }',
+        "@media (prefers-reduced-motion: no-preference) { @supports (display: grid) { .a { color: red } } }",
+        "@keyframes spin { from { transform: none } to { transform: rotate(1turn) } }",
+        ".b { @media print { color: blue } }", // CSS nesting: an at-rule inside a plain rule
+        "@media (max-width: 760px) { .c { color: green } }",
+      ].join("\n"),
+    );
+    const headers = atRuleHeaders(css);
+    expect(headers).toEqual(["@media", "@supports", "@keyframes", "@media", "@media"]);
+    expect(atRuleBodies(css)).toHaveLength(headers.length);
+    // And the precondition's filter still reports a :root at any depth: in
+    // the inner @supports body and in the @media body that encloses it.
+    const withRoot = css.replace(".a { color: red }", ":root { --a: 2 }");
+    expect(atRuleBodies(withRoot).filter((body) => body.includes(":root"))).toHaveLength(2);
   });
 
   it("every guarded value resolves on every surface — no theme lost a palette declaration", () => {

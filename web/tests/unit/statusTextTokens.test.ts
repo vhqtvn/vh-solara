@@ -13,23 +13,32 @@
 //                                     in light scope;
 //   --danger-text                     the danger TEXT token. It is NOT
 //                                     --danger-fg: in dark themes --danger-fg
-//                                     is the pink that sits ON danger fills,
-//                                     while danger TEXT is the mid-tone — so
-//                                     --danger-text aliases --danger in dark
-//                                     and follows --danger-fg in light scope.
+//                                     is the light pink of destructive-action
+//                                     text and of the label on solid danger
+//                                     fills (several flat consumers paint it
+//                                     too), while danger STATUS text is the
+//                                     mid-tone — so --danger-text aliases
+//                                     --danger in dark and follows --danger-fg
+//                                     in light scope.
 //
 // This guard fails when any stylesheet except foundation/tokens.css (the file
 // that mints the tokens) declares `color:` with a bare status mid-tone
 // (`var(--warn)`, `var(--warn, #e8a838)`) or with a wider expression that
-// embeds one (a color-mix of --warn). Fills, tints, borders, shadows, caret
-// colour and custom-property aliases are not `color` declarations and are not
-// in scope. A `background: var(--ok)` badge keeps its mid-tone.
+// embeds one (a color-mix of --warn, or a var() whose FALLBACK is one:
+// `var(--x, var(--warn))`). Fills, tints, borders, shadows, caret colour and
+// custom-property aliases are not `color` declarations and are not in scope.
+// A `background: var(--ok)` badge keeps its mid-tone. Declarations are
+// visited wherever they sit in a rule — inside a natively nested one, or
+// ahead of / after one.
 //
 // Every offender must be listed in LEDGER below with its justification, and a
 // ledger entry whose site is gone fails too — migrate a site and delete its
-// entry in the same change. Blind spots, by construction: colours routed
-// through an intermediate custom property (`--status: var(--ok)`) or set from
-// TypeScript (the agent chip) are not followed here.
+// entry in the same change. The tokens.css exemption is pinned, not assumed:
+// a test injects a flaggable declaration into that file in memory and checks
+// it is the one stylesheet that goes unreported. Blind spots, by
+// construction: colours routed through an intermediate custom property
+// (`--status: var(--ok)`) or set from TypeScript (the agent chip) are not
+// followed here.
 //
 // Browser-truth twins: the light-theme contrast matrices in
 // web/tests/e2e/theme.spec.ts and the token floors in
@@ -76,54 +85,98 @@ function splitTop(text: string): { text: string; offset: number }[] {
 
 /**
  * `bare` — the whole value is one `var()` of a status mid-tone (any fallback);
- * `derived` — a wider expression (color-mix, …) embeds one;
+ * `derived` — a wider expression embeds one: a color-mix, or a `var()` whose
+ * FALLBACK is a mid-tone (`var(--x, var(--warn))`);
  * null — not a status-mid-tone text colour.
  */
 function classify(value: string): Kind | null {
   const v = value.replace(/\s*!important\s*$/i, "").trim();
   const single = /^var\(\s*(--[\w-]+)\s*(?:,[\s\S]*)?\)$/i.exec(v);
-  if (single) return MID_TONES.has(single[1].slice(2).toLowerCase()) ? "bare" : null;
+  // A lone var() of a mid-tone is `bare` whatever its fallback. Every other
+  // value — a lone var() of something ELSE included — goes on to the derived
+  // test, which is what catches a mid-tone hiding in that fallback. (That
+  // case used to return null from here, unflagged.)
+  if (single && MID_TONES.has(single[1].slice(2).toLowerCase())) return "bare";
   return new RegExp(`var\\(\\s*--(?:${[...MID_TONES].join("|")})\\s*(?=[,)])`, "i").test(v) ? "derived" : null;
 }
 
-/** Every `color:` declaration in one stylesheet that paints with a status mid-tone. */
+/**
+ * Every `color:` declaration in one stylesheet that paints with a status
+ * mid-tone. A brace walker, not one innermost-block regex: the regex took the
+ * text before a natively nested rule (`.p { color: …; & .q { … } }`) for that
+ * rule's prelude, so a declaration placed AHEAD of — or after — a nested rule
+ * was never visited. Each block's own declarations are visited under its own
+ * selector, nested rules under theirs.
+ */
 function scanStylesheet(relFile: string, css: string): Offender[] {
   // Comments become whitespace (newlines kept) so reported lines stay exact.
   const text = css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
   const out: Offender[] = [];
-  const rule = /([^{}]+)\{([^{}]*)\}/g; // innermost prelude + body; at-rule wrappers fall through
-  let m: RegExpExecArray | null;
-  while ((m = rule.exec(text))) {
-    const selector = m[1].trim().replace(/\s+/g, " ");
-    for (const decl of splitTop(m[2])) {
+  // Visit the `;`-separated declarations of one stretch of block body on
+  // behalf of its rule's selector; `at` is the stretch's offset in `text`.
+  const visit = (selector: string, body: string, at: number) => {
+    for (const decl of splitTop(body)) {
       const i = decl.text.indexOf(":");
       if (i < 0 || decl.text.slice(0, i).trim().toLowerCase() !== "color") continue;
       const value = decl.text.slice(i + 1).trim();
       const kind = classify(value);
       if (!kind) continue;
-      const at = m.index + m[0].indexOf(m[2]) + decl.offset;
-      const line = text.slice(0, at).split("\n").length;
+      const line = text.slice(0, at + decl.offset).split("\n").length;
       out.push({ key: `${relFile} :: ${selector}`, file: relFile, line, selector, value, kind });
+    }
+  };
+  const stack: string[] = []; // the selector (prelude) of every open block
+  let from = 0; // where the current block's not-yet-visited text starts
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    // String literals are opaque, closing quote included: a `;`, `{`, `}` or
+    // quote inside `content: "…"` is never structural.
+    if (c === '"' || c === "'") {
+      i++;
+      while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1;
+    } else if (c === "{") {
+      // [from, i) is the parent's declarations so far, then this block's prelude.
+      const parts = splitTop(text.slice(from, i));
+      const parent = stack[stack.length - 1];
+      if (parent !== undefined) for (const d of parts.slice(0, -1)) visit(parent, d.text, from + d.offset);
+      stack.push((parts[parts.length - 1]?.text ?? "").replace(/\s+/g, " "));
+      from = i + 1;
+    } else if (c === "}") {
+      const selector = stack.pop();
+      if (selector !== undefined) visit(selector, text.slice(from, i), from);
+      from = i + 1;
+    } else if (c === ";" && stack.length === 0) {
+      from = i + 1; // a blockless at-rule (`@import …;`): nothing to visit
     }
   }
   return out;
 }
 
+/**
+ * Every `.css` file under `dir`, recursively, as paths relative to it with NO
+ * leading slash (`styles/main.css`) — the form the ledger keys and TOKENS_FILE
+ * use. (They used to carry a leading slash, which is how the token file
+ * stopped matching its own exclusion.)
+ */
 function stylesheets(dir: string, rel = ""): string[] {
   const out: string[] = [];
   for (const ent of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    const r = `${rel}/${ent.name}`;
+    const r = rel === "" ? ent.name : `${rel}/${ent.name}`;
     if (ent.isDirectory()) out.push(...stylesheets(dir, r));
     else if (ent.name.endsWith(".css")) out.push(r);
   }
   return out;
 }
 
-/** The whole web/src tree, minus the token-owning stylesheet. */
-function scanTree(): Offender[] {
+/** The whole web/src tree, minus the token-owning stylesheet. `read` feeds the file contents, so the tests can inject in-memory ones. */
+function scanTree(read: (rel: string) => string = (f) => fs.readFileSync(path.join(SRC_ROOT, f), "utf8")): Offender[] {
+  // Both sides without a leading slash: the exclusion is matched on the
+  // normalized path, never on whichever form the walker happens to produce.
+  const relative = (f: string) => f.replace(/^\/+/, "");
+  const tokensFile = relative(TOKENS_FILE);
   return stylesheets(SRC_ROOT)
-    .filter((f) => f !== TOKENS_FILE)
-    .flatMap((f) => scanStylesheet(f.slice(1), fs.readFileSync(path.join(SRC_ROOT, f), "utf8")));
+    .filter((f) => relative(f) !== tokensFile)
+    .flatMap((f) => scanStylesheet(relative(f), read(relative(f))));
 }
 
 // ---------------------------------------------------------------------------
@@ -131,9 +184,18 @@ function scanTree(): Offender[] {
 // Key: "<path under web/src> :: <selector>".
 // ---------------------------------------------------------------------------
 const LEDGER: Record<string, string> = {
-  // Derived DARK text: the base rule keeps its color-mix for the dark themes
-  // and the light-scoped twin right after it sets `var(--warn-fg)`.
-  "styles/legacy/50-chat-overlays.css :: .msg-never": "dark rule (color-mix of --warn); the :root.theme-light-scoped twin carries --warn-fg",
+  // Derived text in an UNSCOPED base rule, not a dark-only one: every dark
+  // theme keeps this color-mix of --warn, and so — by design — do Paper,
+  // E Ink and E Ink Color, three LIGHT themes (their --warn-fg aliases their
+  // own muted mid-tone, which reads worse than this darker mix there — the
+  // rule's own comment says so and gives the numbers). The light-scoped
+  // twin right after it, which excludes those three, sets `var(--warn-fg)`.
+  // The .msg-never test in web/tests/e2e/theme.spec.ts pins both sides:
+  // every light theme and custom light at >= 4.5:1 on the notice's own tint,
+  // and five dark themes keeping the base color-mix — a colour-equality
+  // pin there, no contrast ratio.
+  "styles/legacy/50-chat-overlays.css :: .msg-never":
+    "unscoped base rule (color-mix of --warn) kept by the dark themes and, by design, by the light paper / eink / eink-color themes; the :root.theme-light-scoped twin (those three excluded) carries --warn-fg",
 
   // E Ink Colour only (a light theme): a deliberate darker danger ink over the
   // flat danger tint, pinned by eink-surfaces.spec.ts. Already dark text.
@@ -180,6 +242,12 @@ describe("status text uses the text tokens, not the status mid-tones (web/src st
       ".j { color: var(--agent-color-fg, var(--agent-color, var(--accent))); }", // alias with nested fallback
       ".k { COLOR: var(--info); }", // bare, case-insensitive property
       ".l { color: var(--sel-fg, var(--accent)); }", // a non-status var that merely starts like one
+      ".m { color: var(--x, var(--warn)); }", // derived: a status mid-tone only inside a var() FALLBACK
+      ".n { color: var(--x, var(--warn-fg)); }", // a text token in the fallback — not flagged
+      ".o { color: var(--x, #e8a838); }", // a literal fallback — not flagged
+      ".p { color: var(--ok);", // native nesting: a declaration AHEAD of the nested rule …
+      "  & .q { color: var(--info); }", // … the nested rule's own …
+      "  color: var(--sel); }", // … and one AFTER it, all visited, each under its own rule
     ].join("\n");
     const got = scanStylesheet("x.css", css);
     expect(got.map((o) => [o.key, o.line, o.kind])).toEqual([
@@ -188,7 +256,28 @@ describe("status text uses the text tokens, not the status mid-tones (web/src st
       ["x.css :: .f", 7, "derived"],
       ["x.css :: .g:hover", 8, "bare"],
       ["x.css :: .k", 12, "bare"],
+      ["x.css :: .m", 14, "derived"],
+      ["x.css :: .p", 17, "bare"],
+      ["x.css :: & .q", 18, "bare"],
+      ["x.css :: .p", 19, "bare"],
     ]);
+  });
+
+  it("bites: foundation/tokens.css is really excluded — a mid-tone `color` there is never reported, the very same text in any other stylesheet is", () => {
+    // The walker's paths used to carry a leading slash ("/styles/…") that
+    // TOKENS_FILE never had, so the exclusion filter matched nothing and the
+    // token file WAS scanned — green only because it happened to hold no
+    // flaggable `color` declaration. The exemption the docblock promises is
+    // pinned on its own: with a flaggable declaration injected into the token
+    // file's source (in memory — the real file is never touched) …
+    const injected = `${fs.readFileSync(path.join(SRC_ROOT, TOKENS_FILE), "utf8")}\n.probe { color: var(--warn); }\n`;
+    expect(scanStylesheet(TOKENS_FILE, injected).map((o) => o.selector), "mutation applied: the injected declaration is flaggable").toContain(".probe");
+    // … every stylesheet of the tree is read with that content, and exactly
+    // ONE goes unreported: the token file.
+    const files = stylesheets(SRC_ROOT).map((f) => f.replace(/^\/+/, ""));
+    expect(files, "the walker still lists the token file").toContain(TOKENS_FILE);
+    const reported = new Set(scanTree(() => injected).map((o) => o.file));
+    expect(files.filter((f) => !reported.has(f))).toEqual([TOKENS_FILE]);
   });
 
   it("bites: reverting one migrated site to its mid-tone puts it on the unlisted list", () => {

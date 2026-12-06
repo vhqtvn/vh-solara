@@ -22,13 +22,16 @@
 //                                       vs --code-surface ≥ 4.5
 //                                       (status text paints on --code-surface)
 //
-// plus a structural floor for EVERY catalog theme, dark ones included: the
-// guarded text tokens must resolve (a deleted base default fails here).
+// plus a structural floor for every catalog theme except `custom`, dark ones
+// included: the guarded text tokens must resolve (a deleted base default
+// fails here). `custom` has no stylesheet block — the e2e spec covers it.
 //
 // --danger-text is the danger TEXT token (it follows --danger-fg in light
 // scope and aliases the --danger mid-tone in dark themes, where --danger-fg is
-// the pink that sits ON danger fills — see statusTextTokens.test.ts). In dark
-// themes it is invariance-checked against --danger like the other text tokens.
+// the light pink of destructive-action text and of the label on solid danger
+// fills — several flat consumers paint it there too — see
+// statusTextTokens.test.ts). In dark themes it is invariance-checked against
+// --danger like the other text tokens.
 //
 // The browser-truth twin of this guard is the "--code-surface text contrast: status text ≥ 4.5:1 in every light theme (custom light included), dim text ≥ 3:1 in every catalog light theme — no ledger, no exceptions"
 // test in web/tests/e2e/theme.spec.ts, which measures the real
@@ -167,7 +170,7 @@ function contrast(a: Rgb, b: Rgb): number {
 // The guard
 // ---------------------------------------------------------------------------
 
-/** Text tokens every catalog theme must RESOLVE (dark themes inherit the base defaults). */
+/** Text tokens every catalog theme except `custom` must RESOLVE (dark themes inherit the base defaults). */
 const MUST_RESOLVE = ["--fg", "--fg-dim", "--code-surface", "--ok-fg", "--warn-fg", "--info-fg", "--danger-fg", "--danger-text"];
 
 const FLOORS = [
@@ -249,14 +252,14 @@ const DARK_TEXT_ALIASES: [text: string, mid: string][] = [
   ["--warn-fg", "--warn"],
   ["--info-fg", "--info"],
   // The danger TEXT token aliases the mid-tone in dark (NOT --danger-fg, the
-  // pink that sits on danger fills there).
+  // light pink of destructive-action text and the fill label there).
   ["--danger-text", "--danger"],
 ];
 
 function darkTextDrift(css: string): string[] {
   const out: string[] = [];
   for (const t of THEMES) {
-    if (t.light || t.id === "custom") continue;
+    if (t.light || t.id === "custom") continue; // custom is neither light nor a dark theme: no block, no palette to compare (the e2e spec covers it)
     const env = envFor(css, { id: t.id, light: false });
     for (const [text, mid] of DARK_TEXT_ALIASES) {
       const same =
@@ -280,7 +283,7 @@ describe("light-theme text contrast guard (foundation/tokens.css)", () => {
     expect(ids.size).toBeGreaterThan(0);
   });
 
-  it("every catalog theme resolves the guarded text tokens", () => {
+  it("every catalog theme except custom resolves the guarded text tokens", () => {
     const unresolved = violations(css).filter((v) => v.kind === "unresolved").map(fmt);
     expect(unresolved).toEqual([]);
   });

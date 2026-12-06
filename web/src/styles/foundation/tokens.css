@@ -68,12 +68,17 @@
   --warn-fg: var(--warn);
   --info-fg: var(--info);
   /* --danger-text is the danger TEXT token — deliberately NOT --danger-fg.
-     In dark themes --danger-fg is the pink that sits ON solid danger fills
-     (the Stop button, the notification badge, the danger confirm button),
-     while flat danger text has always been the --danger mid-tone. So this
-     token aliases --danger here and follows --danger-fg only in light scope,
-     where --danger-fg is a dark red that serves flat text and the FILLED
-     consumers take var(--bg) text instead (see the light-scoped rules below). */
+     --danger-fg (above) is destructive-action text and the label on solid
+     danger fills: in dark themes the light pink, painted flat by the
+     Archive… menu entry, the danger confirm title, .msg-error, .quota-err
+     and their like (and on the fills); in light scope a dark red. --danger-text
+     serves the danger status text (the −N git count, .tool-diag-loc,
+     .ocu-err, …), which painted the --danger mid-tone before the token
+     existed and still does in every DARK theme. So this token aliases
+     --danger here and follows --danger-fg only in light scope, where that is
+     a dark red fit for flat text. The FILLED consumers do not follow it:
+     their light-scope label is white, not var(--bg) (see the light fill-text
+     rule further down). */
   --danger-text: var(--danger);
 
   /* Elevation shadow tiers (popovers/menus → toast pills & dropdowns →

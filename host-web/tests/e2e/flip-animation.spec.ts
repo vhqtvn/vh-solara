@@ -650,7 +650,7 @@ test.describe("FLIP layout animation (deferred reflow)", () => {
       // show through to whatever sits behind the pane.
       expect(c.a, `${label}: background is opaque`).toBeGreaterThanOrEqual(0.99);
       // DARK — every channel well below mid-gray. The theme surface is
-      // --bg #0d1117 = rgb(13,17,23); a UA default white flash is
+      // --bg #0a0c10 = rgb(10,12,16); a UA default white flash is
       // rgb(255,255,255). 96 cleanly separates them.
       expect(Math.max(c.r, c.g, c.b), `${label}: background is dark (not white/transparent)`).toBeLessThan(96);
     }

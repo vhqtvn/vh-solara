@@ -28,7 +28,8 @@ test("every semantic theme variable is defined (no referenced-but-undefined vars
     "--bg-input", "--bg-elev", "--fg-strong",
     "--accent-fg", "--danger-fg", "--danger", "--warn", "--ok", "--sel", "--info",
     // Status TEXT tokens (the readable-on-light siblings of the mid-tones);
-    // --danger-text is the danger text one (--danger-fg is the on-fill colour).
+    // --danger-text is the danger status text one (--danger-fg is
+    // destructive-action text and the fill label).
     "--ok-fg", "--warn-fg", "--info-fg", "--danger-text",
   ];
   const missing = await page.evaluate((vars: string[]) => {
@@ -456,7 +457,9 @@ test("--code-surface resolves to a light surface in every light theme, custom li
 // --warn, --info, --danger are dots, badges, fills and borders; text uses the
 // -fg forms, as --danger-fg already did). --danger-text is the danger TEXT
 // token: it follows --danger-fg in light scope and aliases --danger in dark
-// themes, where --danger-fg is the pink that sits ON danger fills.
+// themes, where --danger-fg is the light pink of destructive-action text and
+// of the label on solid danger fills (several flat consumers paint it there
+// too), so it is not the ink for danger status text.
 const STATUS_TEXT_TOKENS = ["--ok-fg", "--warn-fg", "--info-fg", "--danger-fg", "--danger-text"];
 
 // WCAG 2.x contrast ratio of a real element's text against the background it
@@ -944,4 +947,155 @@ test("dark themes keep --danger-fg text on the solid danger fills (the light fil
     await expect(dialog).toBeVisible();
   }
   await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
+});
+
+// ---------------------------------------------------------------------------
+// The never-started notice (.msg-never) — status text on its OWN warn tint.
+// The one ledgered status-text site whose light-theme fix is a light twin of a
+// derived mid-tone mix, not a text token (statusTextTokens.test.ts keeps it).
+// ---------------------------------------------------------------------------
+
+// The light twin's selector, verbatim (legacy/50-chat-overlays.css).
+const NEVER_TWIN_SELECTOR = ":root.theme-light-scoped:not(.theme-paper):not(.theme-eink):not(.theme-eink-color) .msg-never";
+// The LIGHT themes the twin deliberately excludes: their --warn-fg aliases
+// their own muted mid-tone, which on this tint reads WORSE than the base mix
+// (E Ink Color 7.34 → 4.39:1, per the rule's own comment in
+// legacy/50-chat-overlays.css), so they keep the base rule.
+const NEVER_TWIN_EXCLUDED = ["paper", "eink", "eink-color"];
+// The base rule's text colour: the mid-tone pulled 70/30 toward the theme ink.
+const NEVER_BASE_MIX = "color-mix(in srgb, var(--warn) 70%, var(--fg))";
+
+// Probe: the computed `color` a whole colour EXPRESSION resolves to on this
+// page (probeTextColor's idiom for an expression rather than one token —
+// here a color-mix), so a consumer's computed color is compared with what its
+// own stylesheet expression computes to, never with a hardcoded palette value.
+const probeColorExpr = (page: Page, expr: string) =>
+  page.evaluate((e) => {
+    const el = document.createElement("div");
+    el.style.cssText = `color: ${e};position:fixed;left:-9999px;top:-9999px;`;
+    document.body.appendChild(el);
+    const v = getComputedStyle(el).color;
+    el.remove();
+    return v;
+  }, expr);
+
+// Mount the notice and measure its text against its own tinted background.
+// No fixture state produces a never-started message (an abort within 100 ms,
+// zero parts, zero tokens), so — like the notification badge above — it is a
+// SYNTHETIC element carrying the production class, mounted inside a real
+// assistant row so the production cascade paints it.
+const measureNotice = (page: Page) =>
+  withSynthetic(page, { sel: ".msg.assistant", inside: true }, '<div class="msg-never">probe</div>', () =>
+    textContrast(page, "[data-vh-probe]"),
+  );
+
+// The chat with the Settings dialog open on top of it (the chat stays mounted
+// behind the dialog, so the host row the notice mounts in is there).
+async function openChatWithSettings(page: Page) {
+  await page.goto(projectUrl("/"));
+  await page.getByRole("button", { name: /Demo session/ }).click();
+  await expect(page.locator(".msg.assistant").first()).toBeAttached();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test(".msg-never notice text reads ≥ 4.5:1 on its own warn tint in every light theme, custom light included (the light-scoped --warn-fg twin); dark themes keep the base mix", async ({ page }) => {
+  // The pin for the .msg-never light twin (legacy/50-chat-overlays.css). The
+  // base rule is UNSCOPED and paints a color-mix of --warn toward the ink:
+  // right for the dark themes (5.91–10.12:1 on the five the dark matrix
+  // covers), under the 4.5:1 status-text floor in every theme the twin
+  // covers (measured 2.66–4.49:1 with the twin removed — the "bites" test
+  // below). The twin repaints the text with --warn-fg there (5.27–6.51:1).
+  // Until this test the twin had none: deleting it left every test green.
+  //
+  // Browser-only obligation: what is pinned is the real cascade's OUTCOME —
+  // a color-mix text colour composited on a color-mix tint, per theme, as a
+  // WCAG ratio of computed colours. No lower seam can show it: the unit
+  // contrast guard resolves token palettes against --code-surface, not this
+  // consumer's own tint, and the static guard ledger this site sits on cannot
+  // evaluate the twin's specificity or its :not() exclusions.
+  //
+  // Per theme, after a REAL picker click (the custom theme via its editor):
+  //   every light theme + custom light — ≥ 4.5:1 against the notice's OWN
+  //     background, no ledger, no exceptions (the three the twin excludes
+  //     clear it on the base mix alone: 8.54 / 12.30 / 7.34:1);
+  //   and it paints what the design says: --warn-fg where the twin applies,
+  //     the base mix where it does not;
+  //   dark themes — the base mix, NOT --warn-fg resolved directly.
+  //
+  // Runtime budget: ~8 s in Chromium (measured 8.2–8.7 s) — 22 live theme
+  // switches on the serial shared backend (the 16 light entries through the
+  // real picker / editor, 5 dark, 1 restore), each a real click plus a poll
+  // for the html class. The matrix IS the obligation here; it is not padded.
+  test.setTimeout(120_000);
+  const dialog = await openChatWithSettings(page);
+  const baseMix = () => probeColorExpr(page, NEVER_BASE_MIX);
+  const warnFg = () => probeTextColor(page, "--warn-fg");
+
+  // Soft assertions: one run reports EVERY offending theme, not just the first.
+  for (const theme of LIGHT_MATRIX) {
+    await useMatrixTheme(page, dialog, theme);
+    await settleStyles(page);
+    const c = await measureNotice(page);
+    expect.soft(c.ratio, `${theme.name}: .msg-never contrast (${c.color} on ${c.background})`).toBeGreaterThanOrEqual(4.5);
+    const excluded = NEVER_TWIN_EXCLUDED.includes(theme.id);
+    const expected = await (excluded ? baseMix() : warnFg());
+    expect.soft(c.color, `${theme.name}: .msg-never text is ${excluded ? "the base mix (the twin excludes this theme)" : "--warn-fg (the light twin)"}`).toBe(expected);
+  }
+
+  for (const id of DARK_REPRESENTATIVE) {
+    const theme = THEMES.find((t) => t.id === id)!;
+    await pickTheme(page, dialog, { id, name: theme.name });
+    await settleStyles(page);
+    const c = await measureNotice(page);
+    expect.soft(c.color, `${theme.name}: .msg-never keeps the base color-mix`).toBe(await baseMix());
+    expect.soft(c.color, `${theme.name}: .msg-never is not --warn-fg resolved directly`).not.toBe(await warnFg());
+  }
+  await pickTheme(page, dialog, { id: DARK.id, name: DARK.name });
+});
+
+// Serve the built stylesheet WITHOUT the .msg-never light twin — in memory,
+// by rewriting the CSS asset on its way to the page; the source is untouched.
+// Returns the number of selectors rewritten, for the caller to assert the
+// mutation really landed (a minifier that rewrites the selector must fail
+// the bites test below LOUDLY, not let it pass on an unmutated page).
+async function serveWithoutNeverTwin(page: Page): Promise<() => number> {
+  // A dead class of the SAME length as `.msg-never` keeps the asset's byte
+  // count unchanged, so a forwarded Content-Length stays honest.
+  const dead = `${NEVER_TWIN_SELECTOR.slice(0, -".msg-never".length)}.msg-neve0`;
+  let rewritten = 0;
+  await page.route(
+    (url) => url.pathname.endsWith(".css"),
+    async (route) => {
+      const res = await route.fetch();
+      const css = await res.text();
+      const parts = css.split(NEVER_TWIN_SELECTOR);
+      rewritten += parts.length - 1;
+      await route.fulfill({ response: res, body: parts.join(dead) });
+    },
+  );
+  return () => rewritten;
+}
+
+test("bites: without the light twin the .msg-never notice falls under 4.5:1 (the contrast pin above measures that rule)", async ({ page }) => {
+  // The proof the pin above is not vacuous — the twin used to be deletable
+  // with every test green. With the twin removed from the SERVED stylesheet,
+  // the `light` theme (which the twin covers) paints the base mix and reads
+  // under the floor; the identical measurement passes with it in place.
+  // Browser-only obligation: the same as the pin's — the outcome of the real
+  // cascade with one rule removed. One page load and one picker click.
+  const rewritten = await serveWithoutNeverTwin(page);
+  const dialog = await openChatWithSettings(page);
+  // The page boots in `dark`; pick `light` through the real picker, exactly
+  // as the matrix does.
+  const LIGHT = THEMES.find((t) => t.id === "light")!;
+  await pickTheme(page, dialog, { id: LIGHT.id, name: LIGHT.name });
+  await settleStyles(page);
+  expect(rewritten(), "the twin selector was removed from the served stylesheet").toBeGreaterThan(0);
+  const c = await measureNotice(page);
+  expect(c.color, "light theme: the notice paints the base mix").toBe(await probeColorExpr(page, NEVER_BASE_MIX));
+  expect(c.color, "light theme: the notice is not --warn-fg").not.toBe(await probeTextColor(page, "--warn-fg"));
+  expect(c.ratio, `light theme: .msg-never contrast (${c.color} on ${c.background})`).toBeLessThan(4.5);
 });

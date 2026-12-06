@@ -84,7 +84,9 @@ Rules:
 
 Token families living in `foundation/tokens.css` `:root` (derived defaults
 unless noted): surfaces, text, accents, semantic status
-(`--danger`/`--warn`/`--ok`/`--info`/`--sel` + their `-fg` partners), fixed
+(`--danger`/`--warn`/`--ok`/`--info`/`--sel`; their text forms
+`--ok-fg`/`--warn-fg`/`--info-fg`/`--danger-text`; and `--danger-fg`,
+destructive-action text and the label on solid danger fills), fixed
 `--label-*` (server-validated against `pkg/web/labels.go` — never extend
 one-sidedly), elevation shadows (`--shadow-sm|md|lg`), overlay backdrops
 (`--scrim`, `--scrim-strong`), interaction surfaces (`--hover-bg`,

@@ -108,15 +108,17 @@
   border: 1px dashed color-mix(in srgb, var(--warn) 45%, transparent);
   background: color-mix(in srgb, var(--warn) 10%, var(--bg));
   /* Derived text colour: the mid-tone pulled toward the theme ink — what this
-     note has always painted, and right for the dark themes. On most light
-     themes the mix still sits under the 4.5:1 status-text floor (measured
-     2.66–4.05:1), so light scope repaints the text with the --warn-fg text
-     token (the twin rule right below; dark themes never match it; measured
-     5.27–6.51:1). The monochrome themes (paper, eink, eink-color) are excluded:
-     their --warn-fg is an alias of their own muted mid-tone, which reads WORSE
-     than this darker mix there (eink-color 7.34 → 4.39:1), so they keep the
-     base rule. The border and background are border/fill uses and keep --warn
-     by the token contract. */
+     note has always painted, and right for the dark themes. Every theme the
+     twin covers gets a mix under the 4.5:1 status-text floor: measured
+     2.66–4.49:1 in all 13 (the 12 light catalog themes it does not exclude,
+     plus custom light on a white page; Paper Color is the highest, 4.49), so
+     light scope repaints the text with the --warn-fg text token (the twin rule
+     right below; dark themes never match it; measured 5.27–6.51:1). The
+     monochrome themes (paper, eink, eink-color) are excluded by design: their
+     --warn-fg is an alias of their own muted mid-tone, which reads WORSE than
+     this darker mix there (eink-color 7.34 → 4.39:1), so they keep the base
+     rule (measured 8.54 / 12.30 / 7.34:1). The border and background are
+     border/fill uses and keep --warn by the token contract. */
   color: color-mix(in srgb, var(--warn) 70%, var(--fg));
   border-radius: 6px;
   font-size: 13px;
