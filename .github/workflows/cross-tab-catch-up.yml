@@ -28,8 +28,8 @@
 #     the outcome not-demonstrable/inconclusive). Do NOT weaken the specs'
 #     environment gates and do NOT delete this lane's receipts.
 #
-# Dispatch-only by design (same precedent as the lanes-8/9 coverage in ci.yml
-# and e2e-flake-watch.yml): workflow_dispatch ONLY — no push, no PR, no
+# Dispatch-only by design (same precedent as the schedule/dispatch-only
+# multiproject-soak in ci.yml): workflow_dispatch ONLY — no push, no PR, no
 # schedule — so it can never become PR-blocking. No AD-HOC apt installs: the
 # only package touches are the canonical `npx playwright install --with-deps
 # chromium` browser provisioning (same as the e2e job in ci.yml) and

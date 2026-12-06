@@ -658,10 +658,10 @@ jobs:
   # multiproject-latency.spec.ts plus the Go latency guard
   # (TestMultiProjectLatencyGuard, in the `go` job's ./... run).
   #
-  # SCHEDULED/DISPATCHABLE ONLY — NOT in the push/PR matrix (the
-  # host-web-real-embed pattern above). The dedicated config pins its own
-  # port (127.0.0.1:8097) and fresh repo-local dirs, so it cannot perturb any
-  # concurrently-running lane.
+  # SCHEDULED/DISPATCHABLE ONLY — NOT in the push/PR matrix (unlike
+  # host-web-real-embed above, in the matrix since 2026-11-16). The dedicated
+  # config pins its own port (127.0.0.1:8097) and fresh repo-local dirs, so
+  # it cannot perturb any concurrently-running lane.
   multiproject-soak:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -750,8 +750,8 @@ jobs:
 
   # Stable aggregate (push-safety Phase 4): runs for every event; red iff any
   # lane that executed went red. Lane skips are legitimate — they happen on
-  # push events (changes-gate) and on the schedule/dispatch-only event guards
-  # (host-web-real-embed and multiproject-soak, both skipped on push/PR),
+  # push events (changes-gate) and on the schedule/dispatch-only event guard
+  # (multiproject-soak only — host-web-real-embed is in the push/PR matrix),
   # none of which carries merge-gate semantics. If branch protection wants a
   # single required check instead of per-lane ones, require "CI / ci-summary".
   # !cancelled() (GitHub's recommended alternative to always()) both lets this

@@ -16,6 +16,9 @@
 #
 # Requires: go (prefixed onto PATH here), Node >= 24, Playwright browsers
 # installed (`npx playwright install chromium firefox` once).
+# Dependencies are installed only when `node_modules` is absent (concurrent
+# sessions share them): after a lockfile change, delete `node_modules` (or run
+# `npm ci` by hand) before using this script.
 #
 # Usage:
 #   bash host-web/scripts/real-embed-run.sh                 # full pipeline
@@ -34,7 +37,7 @@ cd "$repo_root"
 export PATH="$PATH:/usr/local/go/bin"
 
 echo "==> [1/5] build web/ SPA (into gitignored web/dist-build/)"
-( cd web && npm ci && npm run build )
+( cd web && { [ -d node_modules ] || npm ci; } && npm run build )
 
 echo "==> [2/5] materialize SPA into pkg/web/dist/ (the //go:embed path)"
 bash web/scripts/materialize.sh
@@ -44,7 +47,7 @@ go build -o vh-solara .
 go build -o vh-solara-fixtureserver ./tools/fixtureserver
 
 echo "==> [4/5] install host-web deps"
-( cd host-web && npm ci )
+( cd host-web && { [ -d node_modules ] || npm ci; } )
 
 echo "==> [5/5] run real-embed Playwright suite (webServer boots :8765 + :5183)"
 # Forward any extra args (e.g. --project, --repeat-each, --grep) to Playwright.

@@ -85,7 +85,7 @@ test-host-web: ## Run host-web Playwright e2e (iframe survival + shell, self-boo
 test-host-web-preview: ## Run host-web production-build shell proof (vite preview; needs Node >= 24)
 	cd host-web && npm run test:e2e:preview
 
-test-host-web-real-embed: ## Run host-web real-embedding e2e (real web/ SPA + real local-server, cross-origin host embed; LANE 8, nightly-grade, NOT PR-blocking). Full pipeline: builds web SPA, materializes into pkg/web/dist, builds the Go binary, runs Playwright. Needs go + Node >= 24 + Playwright browsers.
+test-host-web-real-embed: ## Run host-web real-embedding e2e (real web/ SPA + real local-server, cross-origin host embed; LANE 8, in the push/PR matrix since 2026-11-16). Full pipeline: builds web SPA, materializes into pkg/web/dist, builds the Go binary, runs Playwright. Needs go + Node >= 24 + Playwright browsers.
 	bash host-web/scripts/real-embed-run.sh
 
 test-host-web-folded: ## Run host-web FOLDED-posture restore e2e (LANE 9: real binary serving the folded host at / — the production fold topology; dispatch on PWA-relaunch layout regressions). Full pipeline: builds BOTH SPAs (host with VITE_HOST_FOLDED=1), materializes embeds, builds the binary, runs Playwright. Needs go + Node >= 24 + Playwright browsers.
