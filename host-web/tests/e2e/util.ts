@@ -1437,16 +1437,26 @@ export async function iframeSrcs(page: Page): Promise<string[]> {
  *  lib/coreBundle.js): `Frame.url()` returns `_url`, which a new-document
  *  navigation assigns only as it COMMITS (`Page.frameNavigated` →
  *  `frameCommittedNewDocumentNavigation`), so a sibling's `url()` turns real
- *  when ITS document commits; `frames()` is frame-tree (attach) order. WHICH
- *  same-site sibling commits first is load-dependent — INFERRED from the
- *  history below, not source-verified.
- *  History — not a standing fact about this tree: in CI run 47524411495 the
- *  triple bare-Ctrl test drove a gesture meant for `panes()[0]` into whatever
- *  `firstRealFrame` returned. OBSERVED in the retained trace: the host —
- *  correctly — attributed the overlay to pane-2 (expected "pane-1", received
- *  "pane-2"); the trace records no navigation events. INFERRED (consistent
- *  with that attribution; a forced-order probe was REPORTED to reproduce it):
- *  pane-2's document had committed while pane-1's had not yet AT THE PICK.
+ *  when ITS document commits; `frames()` is frame-tree (attach) order. So
+ *  "the first real frame" is the earliest-attached sibling whose real-URL
+ *  document has committed at scan time — commit ORDER between siblings does
+ *  not decide it (two committing between polls → the earlier-attached one is
+ *  returned even if it committed second). WHICH sibling that is is
+ *  load-dependent — INFERRED from the history below, not source-verified.
+ *  History — not a standing fact about this tree, and this is its ONE copy:
+ *  in CI run 47524411495 the triple bare-Ctrl test in
+ *  host-web/tests/real-embed-e2e/real-embed.spec.ts drove its gesture through
+ *  that spec's `firstRealFrame` helper while expecting `panes()[0]`. OBSERVED
+ *  in the retained trace: the host — correctly — attributed the overlay to
+ *  pane-2 (expected "pane-1", received "pane-2"); the trace records no
+ *  navigation events, and its first frame capture after the pick holds a
+ *  snapshot of pane-2's iframe and of no other child frame. INFERRED
+ *  (consistent with that capture; a forced-order probe was REPORTED to
+ *  reproduce it): pane-2's document had committed while pane-1's had not yet
+ *  AT THE PICK. Per-frame commit timing was NOT observed; it remains inferred.
+ *  That spec's "forced-order regression: pane identity wins over frame-list
+ *  commit order" test pins this helper against `firstRealFrame` side by side
+ *  under a HELD document — deterministic, unlike that CI run's timing.
  *  Resolving from the pane's own iframe element makes the driven frame and
  *  the pane id ONE identity. Safe to call BEFORE the iframe's document
  *  commits: Playwright keys a Frame by its DevTools frame id, which survives
@@ -1454,12 +1464,14 @@ export async function iframeSrcs(page: Page): Promise<string[]> {
  *  (this returns as soon as the frame is addressable). */
 export async function paneFrame(page: Page, id: string): Promise<Frame> {
   const handle = await page.locator(`[data-pane-id="${id}"] iframe.pane-iframe`).elementHandle();
-  if (!handle) throw new Error(`pane ${id}: no iframe.pane-iframe element`);
   // A fresh iframe's content frame can attach an instant AFTER its element
   // (Playwright's frame tree is fed by async CDP events) — poll, don't read once.
   let frame: Frame | null = null;
   await expect
-    .poll(async () => (frame = await handle.contentFrame()), { message: `pane ${id}: iframe content frame attached` })
+    .poll(async () => (frame = await handle.contentFrame()), {
+      timeout: 30_000,
+      message: `pane ${id}: iframe content frame attached`,
+    })
     .not.toBeNull();
   return frame!;
 }

@@ -111,36 +111,21 @@ function attachNet(page: Page) {
   };
 }
 
-/** First real-server child frame in the host shell (after gate continuity, its
- *  URL is the SPA at localhost:8765/?… — NOT /auth/login).
+/** First COMMITTED real-server child frame in the host shell (after gate
+ *  continuity, its URL is the SPA at localhost:8765/app/?… — NOT /auth/login).
  *
  *  PANE-AGNOSTIC BY DESIGN. "First" is frame-tree (attach) order among the
  *  child frames whose document has already COMMITTED its real URL at scan
  *  time — the earliest such sibling, NOT necessarily panes()[0]'s iframe.
- *  VERIFIED AGAINST SOURCE (Playwright 1.65.0, playwright-core
- *  lib/coreBundle.js): `Frame.url()` returns `_url`, which a new-document
- *  navigation assigns only as it COMMITS (`Page.frameNavigated` →
- *  `frameCommittedNewDocumentNavigation`), so a sibling's `url()` turns real
- *  when ITS document commits; `frames()` is frame-tree (attach) order. So
- *  this returns the earliest sibling in frame-tree (attach) order whose
- *  real-URL document has committed at scan time — commit ORDER between
- *  siblings does not decide it (two committing between polls → the
- *  earlier-attached one is returned even if it committed second). WHICH
- *  sibling that is is load-dependent — INFERRED from the history below, not
- *  source-verified.
- *  History — not a standing fact about this tree: in CI run 47524411495 the
- *  triple bare-Ctrl test drove its gesture through this helper while
- *  expecting `panes()[0]`. OBSERVED in the retained trace: the host —
- *  correctly — attributed the overlay to pane-2 (expected "pane-1", received
- *  "pane-2"); the trace records no navigation events, and its first frame
- *  capture after the pick holds a snapshot of pane-2's iframe and of no other
- *  child frame. INFERRED (consistent with that capture; a forced-order probe
- *  was REPORTED to reproduce it): pane-2's document had committed while
- *  pane-1's had not yet AT THE PICK. Per-frame commit timing was NOT observed.
- *  Only pane-agnostic callers may use it ("some real SPA is loaded"). A test
- *  that drives a gesture into a pane's iframe and asserts on that pane's id
- *  must resolve the frame FROM the id — H.paneFrame(page, id) — so the driven
- *  frame and the expected id are ONE identity. */
+ *  WHICH sibling that is is load-dependent. The CI history behind that
+ *  (run 47524411495; that run's exact commit timing remains INFERRED — it was
+ *  never observed) is kept in ONE place: H.paneFrame (../e2e/util.ts). The
+ *  "forced-order regression" test below pins this helper against H.paneFrame
+ *  under a held document. Only pane-agnostic callers may use it ("some real
+ *  SPA is loaded"). A test that drives a gesture into a pane's iframe and
+ *  asserts on that pane's id must resolve the frame FROM the id —
+ *  H.paneFrame(page, id) — so the driven frame and the expected id are ONE
+ *  identity. */
 async function firstRealFrame(page: Page, timeout = 30000): Promise<Frame> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -210,6 +195,22 @@ async function waitForRealAlive(page: Page, id: string, timeout = 30000): Promis
   await expect
     .poll(async () => H.liveness(page, id), { timeout, message: "real SPA heartbeat accepted → document alive" })
     .toBe("alive");
+}
+
+/** The id of the pane that OWNS a real-SPA frame — read in the PARENT (host)
+ *  document, from the frame's own <iframe> element up to its
+ *  `[data-pane-id]` ancestor. Valid while the frame's document is still
+ *  UNCOMMITTED (the owner element exists before the document does), where a
+ *  `frame.evaluate` inside it is not. */
+async function ownerPaneId(frame: Frame): Promise<string | undefined> {
+  const el = await frame.frameElement();
+  try {
+    return await el.evaluate(
+      (node) => (node as Element).closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? undefined,
+    );
+  } finally {
+    await el.dispose();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -381,16 +382,10 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
   test("real SPA triple bare-Ctrl gesture → host overlay opens for the source pane", async ({ page }) => {
     await page.goto("/");
     // ONE identity for the driven frame and the expected pane: the frame is
-    // resolved FROM the pane id (DOM identity — see firstRealFrame). History:
-    // in CI run 47524411495 this test drove the gesture through firstRealFrame
-    // while expecting panes()[0], and failed with expected "pane-1", received
-    // "pane-2". OBSERVED in the retained trace: the host — correctly —
-    // attributed the overlay to pane-2, i.e. to the iframe the gesture was
-    // actually driven into. INFERRED (the trace records no navigation events;
-    // consistent with that attribution, and a forced-order probe was REPORTED
-    // to reproduce it): the picked frame was pane-2's because pane-2's
-    // document had committed while pane-1's had not yet AT THE PICK.
-    // Per-frame commit timing was NOT observed.
+    // resolved FROM the pane id (DOM identity — H.paneFrame). History (CI run
+    // 47524411495; that run's exact commit timing remains INFERRED) is kept
+    // in ONE place — H.paneFrame in ../e2e/util.ts — and the "forced-order
+    // regression" test below pins this choice under a held document.
     const id = await firstRealPaneId(page);
     const frame = await H.paneFrame(page, id);
     await waitForSpaMounted(frame);
@@ -446,6 +441,142 @@ test.describe("lane 8: real SPA cross-origin iframe embed", () => {
     // The source pane carries the overlay-source focus badge.
     await expect(page.locator(`.pane[data-pane-id="${id}"].is-overlay-source`)).toHaveCount(1);
     await H.closeLayoutOverlay(page);
+  });
+
+  // ===========================================================================
+  // FORCED-ORDER REGRESSION for the identity rule above. CI run 47524411495
+  // (history + evidence labels: ONE copy, at H.paneFrame in ../e2e/util.ts;
+  // that run's exact commit timing remains INFERRED). Under natural load
+  // order the two rules USUALLY agree — which sibling commits first is a
+  // race (that CI run is the exception) — so no natural-order test
+  // discriminates them; the order is FORCED: the expected pane's /app
+  // document request is HELD (page.route, installed before the one goto)
+  // while its siblings' requests flow. With the expected pane's document
+  // still uncommitted, the old rule — firstRealFrame — must pick a DIFFERENT
+  // pane (the CI failure: driven frame ≠ expected id), while
+  // H.paneFrame(page, id) must still resolve the expected pane's own frame.
+  // RED PROOF (scratch, not committed): swapping the driven-frame line back
+  // to firstRealFrame(page) fails at the helper-contract assertion. Fails
+  // loudly when the hold does not engage — never a vacuous pass.
+  // ===========================================================================
+  test("forced-order regression: pane identity wins over frame-list commit order", async ({ page }) => {
+    // HOLD: every /app DOCUMENT request from the real server is parked on a
+    // deferred promise until released; pass-through lets later requests flow.
+    // Only the request URL leaves this handler: a held frame is
+    // mid-navigation, so no frame methods here and no Frame identity carried
+    // across this boundary.
+    const held: { href: string; release: () => void }[] = [];
+    let passThrough = false;
+    await page.route(
+      (url) => url.origin === REAL && (url.pathname === "/app" || url.pathname.startsWith("/app/")),
+      async (route) => {
+        if (passThrough || route.request().resourceType() !== "document") {
+          await route.continue();
+          return;
+        }
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        held.push({ href: new URL(route.request().url()).href, release });
+        await gate;
+        await route.continue();
+      },
+    );
+    const nav = page.goto("/");
+    // No unhandled rejection if a failed assert below ends the test mid-hold;
+    // the happy path still awaits `nav` explicitly after the release.
+    void nav.catch(() => {});
+    try {
+      // The bridge lives in the HOST document, so it is readable only once
+      // that document has COMMITTED — an evaluate in the pre-navigation
+      // about:blank context dies at commit. waitForURL resolves on that
+      // commit while `load` may still be waiting on the held iframe.
+      // (Not waitForLoadState: it returns at once on about:blank's own
+      // lifecycle.)
+      await page.waitForURL("/", { waitUntil: "commit" });
+      const id = await firstRealPaneId(page);
+
+      // The hold must have ENGAGED on the expected pane: its iframe carries
+      // an http(s) src (paneSrcGate may delay the assignment by up to 2s) and
+      // exactly one held request matches that src. Zero here means the hold
+      // never engaged.
+      const iframeSrc = (): Promise<string> =>
+        page.evaluate(
+          (sel) => (document.querySelector(sel) as HTMLIFrameElement | null)?.src ?? "",
+          `[data-pane-id="${id}"] iframe.pane-iframe`,
+        );
+      let targetHref = "";
+      await expect
+        .poll(
+          async () => {
+            const src = await iframeSrc();
+            if (!/^https?:/.test(src)) return 0;
+            targetHref = new URL(src).href;
+            return held.filter((h) => h.href === targetHref).length;
+          },
+          {
+            timeout: 15_000,
+            message:
+              "the expected pane's /app document request is HELD (exactly one held request matches its iframe src) — the hold never engaged otherwise",
+          },
+        )
+        .toBe(1);
+
+      // Siblings flow; the expected pane alone stays held.
+      passThrough = true;
+      for (const h of held) if (h.href !== targetHref) h.release();
+
+      // HELPER CONTRACT — the expected pane's document is still UNCOMMITTED
+      // (its Frame url is not the real origin yet), and the frame resolved
+      // from the pane id is owned by that same pane.
+      const frame = await H.paneFrame(page, id);
+      expect(
+        frame.url().startsWith(REAL),
+        `helper contract: the frame resolved for the expected pane is still UNCOMMITTED under the hold (url "${frame.url()}")`,
+      ).toBe(false);
+      expect(await ownerPaneId(frame), "helper contract: that frame is owned by the expected pane").toBe(id);
+
+      // CONTROL — the OLD rule under the SAME hold: the first committed
+      // real-URL frame belongs to a DIFFERENT pane. Never a specific sibling:
+      // which sibling commits first is not deterministic.
+      const oldRule = await firstRealFrame(page);
+      expect(oldRule.url().startsWith(REAL), "control (old rule): picked a committed real-origin document").toBe(true);
+      const oldOwner = await ownerPaneId(oldRule);
+      expect(await H.panes(page), "control (old rule): its frame is owned by a real pane").toContain(oldOwner);
+      expect(oldOwner, "control (old rule): picked a DIFFERENT pane than the expected id").not.toBe(id);
+      expect(frame.url().startsWith(REAL), "the expected pane was still held while the control was read").toBe(false);
+
+      // RELEASE, then the real round-trip in the SAME Frame object — the
+      // pre-commit Frame is the live frame after commit. The gesture is
+      // driven into the expected pane's iframe and the host attributes the
+      // overlay to THAT pane.
+      for (const h of held) h.release();
+      await nav;
+      await waitForSpaMounted(frame);
+      await waitForRealAlive(page, id);
+      expect(await H.overlaySource(page), "overlay closed before the gesture").toBeNull();
+      await frame.evaluate(() => {
+        const tap = (): void => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", bubbles: true }));
+          window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", bubbles: true }));
+        };
+        tap();
+        tap();
+        tap();
+      });
+      await expect
+        .poll(async () => H.overlaySource(page), { timeout: 10000, message: "overlay opened for the real-SPA source pane" })
+        .toBe(id);
+      await expect(page.locator('[data-testid="layout-overlay-card"]')).toBeVisible();
+      await expect(page.locator(`.pane[data-pane-id="${id}"].is-overlay-source`)).toHaveCount(1);
+      await H.closeLayoutOverlay(page);
+    } finally {
+      // Release first so the in-flight route callbacks finish, then wait.
+      passThrough = true;
+      for (const h of held) h.release();
+      await page.unrouteAll({ behavior: "wait" });
+    }
   });
 
   test("real SPA 3-finger-tap gesture → host overlay opens for the source pane", async ({ page }) => {
