@@ -6,7 +6,7 @@ task; status drives where it lives. Active work stays in `Now` / `Next` /
 under `docs/planning/archive/` by
 `.opencode/scripts/normalize-backlog.js`.
 
-Conventions live in [`AGENTS.md`](../../AGENTS.md) → "Backlog tracking rules".
+Conventions live in the `backlog` skill ([`.opencode/skills/backlog/SKILL.md`](../../.opencode/skills/backlog/SKILL.md)) → "Quick reference" and "Conflict discipline (hybrid split-commit)".
 Run `/backlog-cleanup` (or
 `vh-agent-harness exec node .opencode/scripts/normalize-backlog.js`) after any
 status change that completes, cancels, or reorders work, so the active sections
