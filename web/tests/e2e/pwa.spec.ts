@@ -4,9 +4,12 @@ import { projectUrl } from "./util";
 test("PWA: manifest, icon and service worker are served and linked", async ({ page, baseURL }) => {
   await page.goto(projectUrl("/"));
 
-  // The manifest is linked from the document head.
+  // The manifest is linked from the document head. theme-color is static: the
+  // painted Dark canvas (`--bg` of :root.theme-dark), not the active theme.
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/manifest.webmanifest");
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0d1117");
+  const themeColorMeta = page.locator('meta[name="theme-color"]');
+  await expect(themeColorMeta).toHaveAttribute("content", "#0a0c10");
+  const metaThemeColor = await themeColorMeta.getAttribute("content");
 
   // Manifest is reachable and declares an installable standalone app.
   const m = await page.request.get(`${baseURL}/manifest.webmanifest`);
@@ -16,6 +19,10 @@ test("PWA: manifest, icon and service worker are served and linked", async ({ pa
   expect(manifest.name).toBe("VHSolara");
   expect(manifest.display).toBe("standalone");
   expect(manifest.icons.length).toBeGreaterThan(0);
+
+  // Splash background and browser UI colour agree with the document's theme-color.
+  expect(manifest.background_color).toBe(metaThemeColor);
+  expect(manifest.theme_color).toBe(metaThemeColor);
 
   // Service worker + icon are served.
   const sw = await page.request.get(`${baseURL}/sw.js`);
