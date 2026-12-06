@@ -94,7 +94,7 @@
 }
 .error {
   font-size: 11px;
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 /* Outcome line (decision #3): stays visible after submit so the operator can
  * tell what the + did. data-kind carries already-open|opened|added for e2e. */
@@ -181,7 +181,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg);
-  color: var(--warn);
+  color: var(--warn-fg);
   font-size: 11px;
   line-height: 1;
   cursor: pointer;

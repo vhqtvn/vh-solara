@@ -304,7 +304,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg);
-  color: var(--warn);
+  color: var(--warn-fg);
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
@@ -337,7 +337,7 @@
  * the row-level error. */
 .loadError {
   font-size: 10px;
-  color: var(--warn);
+  color: var(--warn-fg);
   line-height: 1.35;
   padding: 2px 0;
 }
@@ -361,7 +361,7 @@
 .rowError {
   flex: 1 1 100%;
   font-size: 10px;
-  color: var(--warn);
+  color: var(--warn-fg);
   line-height: 1.35;
   padding: 0 6px 2px;
 }
@@ -370,7 +370,7 @@
   flex: 1 1 auto;
   font-size: 12px;
   font-weight: 700;
-  color: var(--warn);
+  color: var(--warn-fg);
   padding: 4px 6px;
   white-space: nowrap;
 }
@@ -380,14 +380,15 @@
   border: 1px solid var(--warn);
   border-radius: 4px;
   background: var(--bg);
-  color: var(--warn);
+  color: var(--warn-fg);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
   flex: 0 0 auto;
 }
 .confirmBtn:hover {
-  background: var(--warn);
+  /* Solid fill under a page-coloured label: --warn-fill, not the mid-tone. */
+  background: var(--warn-fill);
   color: var(--bg);
 }
 .cancelBtn {

@@ -118,7 +118,7 @@
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--warn);
+  color: var(--warn-fg);
   flex: 0 0 auto;
 }
 .trayChip {

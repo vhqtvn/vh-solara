@@ -36,9 +36,10 @@
 }
 /* Amber = a hidden workspace needs the operator (the demand signal — same
  * token as the per-tab needs-you pill). Accent = quieter running/unread
- * activity (same token as the unread badge). */
+ * activity (same token as the unread badge). A solid fill under a
+ * page-coloured label takes --warn-fill (as .needBadge does). */
 .cueNeedy {
-  background: var(--warn);
+  background: var(--warn-fill);
   color: var(--bg);
 }
 /* base cue (activity) — applied when NOT needy; classList keeps only one of

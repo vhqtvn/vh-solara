@@ -19,6 +19,14 @@
  * toward its fg (lighter on dark themes, darker on light — the same
  * direction the SPA's light themes take for elevated surfaces).
  *
+ * Status tokens follow the SPA's split (web/src/styles/foundation/
+ * tokens.css): --warn is the mid-tone for borders, tints and dots;
+ * --warn-fg is the status TEXT ink and --warn-fill the solid fill that
+ * carries a page-coloured label. Both alias --warn in dark themes (nothing
+ * changes there), take one darker default under .host-theme-light, and the
+ * variant blocks that override --warn re-pin them where their own ink
+ * should win.
+ *
  * Catalog parity: the ids + light flags come from the shared
  * web/src/themeCatalog.ts; the palette VALUES are the corresponding
  * `:root.theme-<id>` blocks in web/src/styles/foundation/tokens.css
@@ -40,6 +48,11 @@
   --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
   --good: #3fb950;
   --warn: #d29922;
+  /* Status text paints with --warn-fg and a solid status fill with
+   * --warn-fill. Aliases here, so every dark theme paints exactly the
+   * mid-tone it always did; light themes get darker defaults below. */
+  --warn-fg: var(--warn);
+  --warn-fill: var(--warn);
   --sash: var(--border);
   /* Elevation shadows (popovers/menus; the smaller layout-overlay card tier).
    * Near-black at fixed alphas on dark themes; softened once for ALL light
@@ -53,10 +66,19 @@
 }
 
 /* Light-theme adjustments keyed off the marker class (set with the theme
- * class by src/theme.ts) — one place for every light theme. */
+ * class by src/theme.ts) — one place for every light theme. The status
+ * defaults are one dark amber for text and label-carrying fills alike; the
+ * variant blocks that override --warn re-pin both tokens after this rule. */
 :root.host-theme-light {
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.18);
   --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.16);
+  /* #d29922 reads about 1.6–2.5:1 as text on the light surfaces. #704600 is
+   * one step darker than the SPA's #7d4e00 because Kanagawa Lotus's tinted
+   * surfaces sit lower (measured 5.0:1 at rest, 4.6:1 on the hovered hint).
+   * The fill carries a page-coloured label (var(--bg)); the same value keeps
+   * THAT label at 4.5:1 or better on every light theme that inherits it. */
+  --warn-fg: #704600;
+  --warn-fill: #704600;
 }
 
 * {
@@ -279,12 +301,14 @@ body {
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 /* Paper themes go monochrome: even the status colors are greys (the SPA's
- * paper palettes override --ok/--warn the same way). */
+ * paper palettes override --ok/--warn the same way), and their status text
+ * and fills keep those greys rather than the brown light default. */
 :root.theme-paper {
   color-scheme: light;
   --bg: #f4f4f2; --bg-soft: #e9e9e6; --border: #c2c2bf;
   --fg: #161616; --fg-dim: #5a5a58; --accent: #2b2b2b;
   --good: #6b6b6b; --warn: #4d4d4d;
+  --warn-fg: var(--warn); --warn-fill: var(--warn);
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-paper-color {
@@ -292,6 +316,9 @@ body {
   --bg: #eceae2; --bg-soft: #e2e0d6; --border: #c3c1b6;
   --fg: #24231f; --fg-dim: #6a685f; --accent: #4f7a8f;
   --good: #5f7e4f; --warn: #997b3a;
+  /* The raw hue is too light for text on this paper: the SPA's darkened mix. */
+  --warn-fg: color-mix(in srgb, var(--warn) 70%, #000000);
+  --warn-fill: var(--warn);
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 /* E Ink themes: borders carry elevation; status colors follow the panel
@@ -301,6 +328,8 @@ body {
   --bg: #ffffff; --bg-soft: #f2f2f2; --border: #6e6e6e;
   --fg: #000000; --fg-dim: #555555; --accent: #000000;
   --good: #5e5e5e; --warn: #3a3a3a;
+  /* Monochrome: status text and fills keep these greys. */
+  --warn-fg: var(--warn); --warn-fill: var(--warn);
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-eink-color {
@@ -308,6 +337,10 @@ body {
   --bg: #ffffff; --bg-soft: #f2f2f2; --border: #7a7a7a;
   --fg: #000000; --fg-dim: #555555; --accent: #0b5cad;
   --good: #2e7d32; --warn: #9a6400;
+  /* No --warn-fg re-pin: the raw ink reads only 3.2-4.5:1 on the raised
+   * surfaces, so status text inherits the brown light default. The fill
+   * keeps the ink (a page-coloured label on it reads 5.0:1). */
+  --warn-fill: var(--warn);
   --bg-elev: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
 }
 :root.theme-one-light {

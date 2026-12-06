@@ -313,7 +313,9 @@
 }
 /* P1 workspace-aggregate needs-you count badge. Distinct shape from the
  * per-pane attention badge (pill here) and from the Q1-C liveness dot.
- * Amber = "operator action needed". */
+ * Amber = "operator action needed". A solid fill under a page-coloured
+ * label, so it uses --warn-fill (darkened with the light themes for that
+ * label), never the --warn-fg text ink. */
 .needBadge {
   display: inline-flex;
   align-items: center;
@@ -322,7 +324,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: var(--warn);
+  background: var(--warn-fill);
   color: var(--bg);
   font-size: 10px;
   font-weight: 700;
@@ -338,7 +340,7 @@
 }
 .trayBadge {
   font-size: 11px;
-  color: var(--warn);
+  color: var(--warn-fg);
   flex: 0 0 auto;
 }
 
@@ -353,7 +355,9 @@
   appearance: none;
   height: 26px;
   border: 1px solid var(--warn);
-  background: var(--warn);
+  /* Solid fill under a page-coloured label: --warn-fill (darkened with the
+   * light themes for that label); the border stays the mid-tone. */
+  background: var(--warn-fill);
   color: var(--bg);
   font-size: 11px;
   font-weight: 700;

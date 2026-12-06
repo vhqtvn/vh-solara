@@ -79,7 +79,7 @@
  * denial guidance). Warn-tinted so it reads as actionable; GPU-cheap. */
 .itemHint {
   font-size: 10px;
-  color: var(--warn);
+  color: var(--warn-fg);
   line-height: 1.35;
 }
 /* Checkbox affordance for toggle items (menuitemcheckbox). A bordered square

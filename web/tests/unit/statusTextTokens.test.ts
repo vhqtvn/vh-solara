@@ -1,7 +1,13 @@
 // @vitest-environment node
 //
 // STATUS-TEXT TOKEN GUARD (static, parse level) for every stylesheet under
-// web/src.
+// web/src AND every stylesheet under host-web/src (the host shell). The two
+// trees share the classification below but nothing else: each has its own
+// ledger and its own token-owning exemption, so one tree's ledger can never
+// hide the other tree's sites.
+//
+//   web/src       ledger LEDGER (residual justified sites), exempt styles/foundation/tokens.css
+//   host-web/src  ledger HOST_LEDGER (empty), exempt styles/tokens.css
 //
 // Status mid-tones (--ok, --warn, --danger, --info, --sel) are dots, badges,
 // solid fills and borders. On the light themes they sit around 1.6–3.4:1
@@ -31,18 +37,22 @@
 // visited wherever they sit in a rule — inside a natively nested one, or
 // ahead of / after one.
 //
-// Every offender must be listed in LEDGER below with its justification, and a
+// Every offender must be listed in its tree's ledger below (LEDGER for
+// web/src, HOST_LEDGER for host-web/src) with its justification, and a
 // ledger entry whose site is gone fails too — migrate a site and delete its
-// entry in the same change. The tokens.css exemption is pinned, not assumed:
-// a test injects a flaggable declaration into that file in memory and checks
-// it is the one stylesheet that goes unreported. Blind spots, by
+// entry in the same change. Each tree's token-file exemption is pinned, not
+// assumed: a test injects a flaggable declaration into that file in memory
+// and checks it is the one stylesheet that goes unreported. Blind spots, by
 // construction: colours routed through an intermediate custom property
 // (`--status: var(--ok)`) or set from TypeScript (the agent chip) are not
 // followed here.
 //
-// Browser-truth twins: the light-theme contrast matrices in
+// Browser-truth twins for web/src: the light-theme contrast matrices in
 // web/tests/e2e/theme.spec.ts and the token floors in
-// web/tests/unit/themeContrast.test.ts.
+// web/tests/unit/themeContrast.test.ts. host-web/src has no browser-truth
+// twin in this suite yet (a host e2e contrast pin for status text is a
+// recorded follow-up); its numbers were measured once, per theme, in headless
+// Chromium against the production host build when its sites were migrated.
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -52,6 +62,10 @@ const here = path.dirname(fileURLToPath(import.meta.url)); // web/tests/unit
 const SRC_ROOT = path.join(here, "..", "..", "src");
 /** The one stylesheet that owns the tokens and may paint with any of them. */
 const TOKENS_FILE = "styles/foundation/tokens.css";
+
+const HOST_SRC_ROOT = path.join(here, "..", "..", "..", "host-web", "src");
+/** The host shell's token-owning stylesheet (its own file, not the SPA's). */
+const HOST_TOKENS_FILE = "styles/tokens.css";
 
 const MID_TONES = new Set(["ok", "warn", "danger", "info", "sel"]);
 
@@ -168,15 +182,25 @@ function stylesheets(dir: string, rel = ""): string[] {
   return out;
 }
 
-/** The whole web/src tree, minus the token-owning stylesheet. `read` feeds the file contents, so the tests can inject in-memory ones. */
-function scanTree(read: (rel: string) => string = (f) => fs.readFileSync(path.join(SRC_ROOT, f), "utf8")): Offender[] {
+/** One stylesheet tree, minus its token-owning stylesheet. `read` feeds the file contents, so the tests can inject in-memory ones. */
+function scanRoot(root: string, tokensFile: string, read: (rel: string) => string): Offender[] {
   // Both sides without a leading slash: the exclusion is matched on the
   // normalized path, never on whichever form the walker happens to produce.
   const relative = (f: string) => f.replace(/^\/+/, "");
-  const tokensFile = relative(TOKENS_FILE);
-  return stylesheets(SRC_ROOT)
-    .filter((f) => relative(f) !== tokensFile)
+  const tokens = relative(tokensFile);
+  return stylesheets(root)
+    .filter((f) => relative(f) !== tokens)
     .flatMap((f) => scanStylesheet(relative(f), read(relative(f))));
+}
+
+/** The whole web/src tree, minus the token-owning stylesheet. */
+function scanTree(read: (rel: string) => string = (f) => fs.readFileSync(path.join(SRC_ROOT, f), "utf8")): Offender[] {
+  return scanRoot(SRC_ROOT, TOKENS_FILE, read);
+}
+
+/** The whole host-web/src tree, minus ITS token-owning stylesheet. */
+function scanHostTree(read: (rel: string) => string = (f) => fs.readFileSync(path.join(HOST_SRC_ROOT, f), "utf8")): Offender[] {
+  return scanRoot(HOST_SRC_ROOT, HOST_TOKENS_FILE, read);
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +228,20 @@ const LEDGER: Record<string, string> = {
   "styles/legacy/65-sessions-notes-servers.css :: :root.theme-eink-color .ctxm-pinerr":
     "eink-color-only darkened danger ink over the tint (pinned by eink-surfaces.spec)",
 };
+
+// ---------------------------------------------------------------------------
+// Host ledger — the same contract for host-web/src: every status-mid-tone
+// text colour that stays needs an entry here and a reason. Key:
+// "<path under host-web/src> :: <selector>".
+//
+// EMPTY, on purpose: the host shell reads only --warn, and all ten of its
+// status-TEXT sites paint with --warn-fg (minted in host-web/src/styles/
+// tokens.css: an alias of --warn in dark themes, a darker default under the
+// light marker, re-pinned only in the variant blocks whose own ink should
+// win). The host's fills, borders and tints stay on --warn / --warn-fill and
+// are not `color` declarations, so they never reach this ledger.
+// ---------------------------------------------------------------------------
+const HOST_LEDGER: Record<string, string> = {};
 
 const fmt = (o: Offender) => `${o.file}:${o.line} ${o.selector} → color: ${o.value} (${o.kind})`;
 const unlistedOf = (offenders: Offender[], ledger: Record<string, string>): Offender[] =>
@@ -294,5 +332,60 @@ describe("status text uses the text tokens, not the status mid-tones (web/src st
   it("bites: a derived mid-tone text colour (a color-mix of --warn) is flagged too", () => {
     const css = ".pace { color: color-mix(in srgb, var(--warn) 70%, var(--fg)); }";
     expect(scanStylesheet("x.css", css).map((o) => [o.key, o.kind])).toEqual([["x.css :: .pace", "derived"]]);
+  });
+});
+
+describe("status text uses the text tokens, not the status mid-tones (host-web/src stylesheets)", () => {
+  it("no stylesheet outside styles/tokens.css paints `color` with a bare status mid-tone — and the host ledger is empty", () => {
+    const unlisted = unlistedOf(scanHostTree(), HOST_LEDGER);
+    expect(unlisted.map(fmt), `${unlisted.length} unlisted status-mid-tone text site(s) under host-web/src`).toEqual([]);
+  });
+
+  it("every host ledger entry still matches a live site (migrate a site, delete its entry)", () => {
+    const live = new Set(scanHostTree().map((o) => o.key));
+    const stale = Object.keys(HOST_LEDGER).filter((k) => !live.has(k));
+    expect(stale).toEqual([]);
+  });
+
+  it("the host's fills, borders and tints stay on the mid-tones — only `color` is a text site", () => {
+    // The label on a solid --warn fill is the page colour (var(--bg)), never
+    // the mid-tone; the fill itself is darkened in light scope via
+    // --warn-fill. None of these declarations is a `color` of a mid-tone.
+    const css = [
+      ".needBadge { background: var(--warn-fill); color: var(--bg); }", // solid fill + page-coloured label
+      ".nextBtn { border: 1px solid var(--warn); background: var(--warn-fill); color: var(--bg); }", // border + fill
+      ".confirmBtn:hover { background: var(--warn-fill); color: var(--bg); }", // hover fill
+      ".rowConfirming { background: color-mix(in srgb, var(--warn) 14%, transparent); }", // row tint
+      ".delBtn:hover { border-color: var(--warn); }", // hover border
+      ".pane:focus-visible { outline-color: var(--warn); }", // focus outline
+      "/* amber --warn needs-you badge */ .trayBadge { color: var(--warn-fg); }", // text token; the mention is in a comment
+    ].join("\n");
+    expect(scanStylesheet("x.css", css)).toEqual([]);
+  });
+
+  it("bites: host styles/tokens.css is really excluded — a mid-tone `color` there is never reported, the very same text in any other host stylesheet is", () => {
+    // The same pin as the web/src twin above, on the host's own token file:
+    // with a flaggable declaration injected into its source (in memory — the
+    // real file is never touched) …
+    const injected = `${fs.readFileSync(path.join(HOST_SRC_ROOT, HOST_TOKENS_FILE), "utf8")}\n.probe { color: var(--warn); }\n`;
+    expect(scanStylesheet(HOST_TOKENS_FILE, injected).map((o) => o.selector), "mutation applied: the injected declaration is flaggable").toContain(".probe");
+    // … every stylesheet of the host tree is read with that content, and
+    // exactly ONE goes unreported: the host token file.
+    const files = stylesheets(HOST_SRC_ROOT).map((f) => f.replace(/^\/+/, ""));
+    expect(files.length, "the host tree is really walked").toBeGreaterThan(1);
+    expect(files, "the walker still lists the host token file").toContain(HOST_TOKENS_FILE);
+    const reported = new Set(scanHostTree(() => injected).map((o) => o.file));
+    expect(files.filter((f) => !reported.has(f))).toEqual([HOST_TOKENS_FILE]);
+  });
+
+  it("bites: reverting one migrated host site to its mid-tone puts it on the unlisted list", () => {
+    const file = "shell/Tabstrip.module.css";
+    const src = fs.readFileSync(path.join(HOST_SRC_ROOT, file), "utf8");
+    const target = ".trayBadge";
+    const rule = new RegExp(`(${target.replace(".", "\\.")}\\s*\\{[^}]*?color:\\s*)var\\(--warn-fg\\)`);
+    expect(rule.test(src), "mutation target present (the .trayBadge text token)").toBe(true);
+    const mutated = src.replace(rule, "$1var(--warn)");
+    const offenders = scanStylesheet(file, mutated).filter((o) => !(o.key in HOST_LEDGER));
+    expect(offenders.map(fmt)).toEqual([expect.stringMatching(new RegExp(`${file}:\\d+ ${target} → color: var\\(--warn\\) \\(bare\\)`))]);
   });
 });
