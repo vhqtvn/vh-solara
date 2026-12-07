@@ -204,51 +204,56 @@ const NEAR_BOTTOM = 590;
 const BUG2B_SCROLL_UP = 570; // gap = SH - 570 - PORT = 30
 const BUG2B_GROWN_PORT = 420; // +20px grow (one autosize row); gap_now = 10
 
+// --- Shared harness hooks (both describe blocks below) ----------------------
+// Extracted so the S2 content-RO pins reuse the exact same jsdom/RO/rAF setup.
+let rafSaved: typeof window.requestAnimationFrame;
+
+function harnessBefore(): void {
+  (globalThis as any).fetch = vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({}),
+    text: async () => "",
+  })) as any;
+  (globalThis as any).IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  };
+  (globalThis as any).PointerEvent = class extends MouseEvent {
+    pointerId = 0;
+    pointerType = "";
+  };
+  (globalThis as any).ResizeObserver = ControllableRO;
+  rafSaved = window.requestAnimationFrame;
+  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  }) as typeof window.requestAnimationFrame;
+  localStorage.clear();
+  // Wipe the module-level read-anchor cache (see clearReadAnchor import note):
+  // the prior test's onCleanup wrote it synchronously at unmount.
+  clearReadAnchor(SID);
+}
+
+function harnessAfter(): void {
+  cleanup();
+  (globalThis as any).fetch = undefined;
+  window.requestAnimationFrame = rafSaved;
+  roRegistrations.length = 0;
+  rafQueue.length = 0;
+  setState("messages", SID, undefined as any);
+  setState("messagesDelivered", SID, undefined as any);
+  clearReadAnchor(SID);
+  localStorage.clear();
+}
+
 describe("P1-WEB-042 — scrollEl ResizeObserver nearBottom() re-engagement", () => {
-  let rafSaved: typeof window.requestAnimationFrame;
-
-  beforeEach(() => {
-    (globalThis as any).fetch = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({}),
-      text: async () => "",
-    })) as any;
-    (globalThis as any).IntersectionObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-      takeRecords() {
-        return [];
-      }
-    };
-    (globalThis as any).PointerEvent = class extends MouseEvent {
-      pointerId = 0;
-      pointerType = "";
-    };
-    (globalThis as any).ResizeObserver = ControllableRO;
-    rafSaved = window.requestAnimationFrame;
-    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    }) as typeof window.requestAnimationFrame;
-    localStorage.clear();
-    // Wipe the module-level read-anchor cache (see clearReadAnchor import note):
-    // the prior test's onCleanup wrote it synchronously at unmount.
-    clearReadAnchor(SID);
-  });
-
-  afterEach(() => {
-    cleanup();
-    (globalThis as any).fetch = undefined;
-    window.requestAnimationFrame = rafSaved;
-    roRegistrations.length = 0;
-    rafQueue.length = 0;
-    setState("messages", SID, undefined as any);
-    setState("messagesDelivered", SID, undefined as any);
-    clearReadAnchor(SID);
-    localStorage.clear();
-  });
+  beforeEach(harnessBefore);
+  afterEach(harnessAfter);
 
   // Shared mount: renders ChatView, seeds one partless message, runs the
   // maybeRestore rAF fallback so ready()=true + following()=true + pin()'d at
@@ -449,5 +454,269 @@ describe("P1-WEB-042 — scrollEl ResizeObserver nearBottom() re-engagement", ()
     expect(container.querySelector(".jump")).toBeTruthy(); // following stays off
     expect(scroll().scrollTop).toBe(UP_TOP); // position preserved (no yank)
     expect(scrollCount).toBe(0); // no scroll event
+  });
+});
+
+// ─── S2 — contentEl-ResizeObserver upward residual: layout churn vs reader intent ───
+//
+// Characterizes the `d.intent === "user-scroll-up"` branch of the contentEl
+// ResizeObserver callback (ChatView.tsx ~L1473-1512): the following→false
+// transition that fires on a LAYOUT frame rather than a scroll event or a
+// reader action. The pill gate itself is purely `!following()` — geometry plays
+// no part — so a drop on a layout frame mounts "↓ Latest" wherever the viewport
+// happens to sit.
+//
+// Frame geometry is what REAL engines produce (S2 probe `phys`, Chromium +
+// Firefox, 2026-12-07): with the viewport at the tail, a layout that shrinks
+// content ABOVE the browser's scroll anchor by A px while content at/below it
+// grows by B px moves scrollTop UP by A and leaves the viewport B px above the
+// tail (scrollHeight unchanged when A === B). classifyScrollDelta reports that
+// upward residual as "user-scroll-up" — its churn guards cover viewport delta
+// and DOWN content-insert only — although no gesture produced it.
+//
+// Provenance rule (input sensors on .chat-main, ChatView.tsx ~L1751-1776): the
+// branch drops only while wheel/pointer/key input is FRESH; a no-input
+// up-residual is scroll-anchoring churn and is re-glued. Scope note for a real
+// engine: the browser also dispatches a scroll event for the anchoring
+// adjustment. When that event is observed BEFORE this observer runs (layout
+// forced inside a task, or a net-zero content-size change so the observer
+// never fires), the same residual arrives through onScrolled's scroll-away
+// branch instead, which has no provenance check (round-0 semantics pinned by
+// ChatViewEinkEscapeFollow.test.tsx "no escape: the SAME churn frame still
+// drops following"). This file pins the observer seam only.
+//
+// Every pin records { pill, gap, startingMode, events } and asserts the record.
+describe("S2 — content-ResizeObserver upward residual: churn vs reader intent", () => {
+  beforeEach(harnessBefore);
+  afterEach(harnessAfter);
+
+  // The PHYSICAL tail: pin() writes scrollTop = scrollHeight and relies on the
+  // browser clamp, which jsdom never applies.
+  const TAIL = SH - PORT; // 600
+  type PinRecord = { pill: boolean; gap: number; startingMode: string; events: string[] };
+
+  function mountView() {
+    const { container } = render(() => <ChatView sessionId={SID} />);
+    seedPartless();
+    const scroll = () => container.querySelector(".chat-scroll") as HTMLDivElement;
+    const content = () => container.querySelector(".chat-content") as HTMLDivElement;
+    const main = () => container.querySelector(".chat-main") as HTMLElement;
+    return { container, scroll, content, main };
+  }
+
+  function pinRecord(container: HTMLElement, scroll: HTMLElement, startingMode: string, events: string[]): PinRecord {
+    return {
+      pill: !!container.querySelector(".jump"),
+      gap: scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
+      startingMode,
+      events,
+    };
+  }
+
+  // Mount FOLLOWING at the physical tail with a clean classifier baseline. The
+  // maybeRestore fallback pins scrollTop = SH (unclamped in jsdom), so the
+  // viewport is then placed at the real tail and the scroll event a browser
+  // fires for that clamp is delivered: onScrolled classifies reached-bottom
+  // (residual 0, following unchanged) and advances pinnedGeom to {TAIL, SH, PORT}.
+  async function mountFollowingAtTail() {
+    const h = mountView();
+    await flushMicro();
+    setGeom(h.scroll(), { scrollTop: 0, scrollHeight: SH, clientHeight: PORT });
+    flushRaf();
+    await flushMicro();
+    expect(h.scroll().scrollTop).toBe(SH); // maybeRestore ran pin()
+    setGeom(h.scroll(), { scrollTop: TAIL });
+    h.scroll().dispatchEvent(new Event("scroll"));
+    await flushMicro();
+    expect(h.scroll().scrollTop).toBe(TAIL);
+    expect(h.container.querySelector(".jump")).toBeNull(); // following
+    // The contentEl ResizeObserver must be registered for .chat-content, or the
+    // trigger below would reach some other observer instead of the branch under test.
+    expect(roRegistrations.some((r) => r.el === h.content())).toBe(true);
+    return h;
+  }
+
+  // Park the reader mid-history via a genuine scroll-away: `inputBacked` first
+  // fires the passive wheel sensor on .chat-main (stamps pendingInputAt), so the
+  // scroll-away branch arms the durable input-backed park; without it the park
+  // is a bare programmatic reposition (no park armed).
+  async function parkReader(h: ReturnType<typeof mountView>, inputBacked: boolean, events: string[]): Promise<void> {
+    if (inputBacked) {
+      h.main().dispatchEvent(new WheelEvent("wheel", { deltaY: -(TAIL - UP_TOP), bubbles: true }));
+      events.push(`wheel(−${TAIL - UP_TOP}) on .chat-main: pendingInputAt stamped (fresh)`);
+    }
+    setGeom(h.scroll(), { scrollTop: UP_TOP });
+    h.scroll().dispatchEvent(new Event("scroll"));
+    await flushMicro();
+    events.push(`scroll event st ${TAIL}→${UP_TOP} (${inputBacked ? "input-backed" : "no input"}): following drops, gap ${SH - UP_TOP - PORT}`);
+    expect(h.container.querySelector(".jump")).toBeTruthy(); // parked: pill mounted
+  }
+
+  it("P2 — a no-input content-RO frame with a −3px residual inside the 24px band is layout churn: following keeps, no ↓ Latest pill", async () => {
+    const { container, scroll, content } = await mountFollowingAtTail();
+    const events = [
+      "load: maybeRestore pins → following",
+      `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+    ];
+    let scrollCount = 0;
+    scroll().addEventListener("scroll", () => {
+      scrollCount++;
+    });
+
+    // The real-engine frame (probe `phys`, shrinkAbove3_growBelow3): content
+    // above the browser's scroll anchor shrinks 3px while content at/below it
+    // grows 3px in ONE layout → scrollTop 600→597, scrollHeight unchanged, the
+    // viewport 3px above the tail. No gesture: pendingInputAt stays 0. A
+    // ResizeObserver frame dispatches NO scroll event.
+    setGeom(scroll(), { scrollTop: TAIL - 3 });
+    events.push(`layout: shrink 3px above anchor + grow 3px below → st ${TAIL - 3}, sh ${SH}, ch ${PORT} (gap 3)`);
+    expect(scrollCount).toBe(0); // no scroll event for the frame
+
+    // ONLY the contentEl RO (the scrollEl RO stays dormant).
+    ControllableRO.trigger(content());
+    await flushMicro();
+    events.push("content-RO: residual −3, pendingInputAt 0 → churn → re-glue");
+
+    // INTENDED: with no reader intent an upward residual is layout churn.
+    // Following keeps (no pill), the viewport is re-glued to the tail, and no
+    // scroll event was needed (the path only the observer can take).
+    expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+      pill: false,
+      gap: 0,
+      startingMode: "following (tail, gap 0)",
+      events,
+    });
+    expect(scroll().scrollTop).toBe(TAIL);
+    expect(scrollCount).toBe(0);
+  });
+
+  it("P3 — the same frame right after a wheel on .chat-main is reader intent: following drops and the ↓ Latest pill mounts at gap 3", async () => {
+    const { container, scroll, content, main } = await mountFollowingAtTail();
+    const events = [
+      "load: maybeRestore pins → following",
+      `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+    ];
+    let scrollCount = 0;
+    scroll().addEventListener("scroll", () => {
+      scrollCount++;
+    });
+
+    // A real wheel gesture over the scroll surface — the passive sensor on
+    // .chat-main stamps pendingInputAt (fresh for INPUT_FRESHNESS_MS).
+    main().dispatchEvent(new WheelEvent("wheel", { deltaY: -3, bubbles: true }));
+    events.push("wheel(−3) on .chat-main: pendingInputAt stamped (fresh)");
+    setGeom(scroll(), { scrollTop: TAIL - 3 });
+    events.push(`layout frame: st ${TAIL - 3}, sh ${SH}, ch ${PORT} (gap 3)`);
+    expect(scrollCount).toBe(0);
+
+    ControllableRO.trigger(content());
+    await flushMicro();
+    events.push("content-RO: residual −3 with fresh input → reader intent → drop");
+
+    // INTENDED: fresh physical input makes the same residual a genuine
+    // scroll-away — following drops, the pill mounts, the reader's position wins.
+    expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+      pill: true,
+      gap: 3,
+      startingMode: "following (tail, gap 0)",
+      events,
+    });
+    expect(scroll().scrollTop).toBe(TAIL - 3); // no re-glue over the reader
+    expect(scrollCount).toBe(0);
+  });
+
+  it("P4a — a NON-input-backed park that a collapse-to-fit clamp lands at the bottom re-engages following (nothing of the reader's to protect)", async () => {
+    const h = await mountFollowingAtTail();
+    const { container, scroll, content } = h;
+    const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+    await parkReader(h, false, events);
+
+    // The run collapses until everything fits: scrollHeight 1000 → 300 (≤ PORT)
+    // and the browser clamps scrollTop 300 → 0. Both notifications of that
+    // frame are delivered here (observer, then the clamp's scroll event; the
+    // engine's order between them is immaterial — following is already off, so
+    // the observer only advances the baseline).
+    setGeom(scroll(), { scrollTop: 0, scrollHeight: 300 });
+    ControllableRO.trigger(content());
+    scroll().dispatchEvent(new Event("scroll"));
+    await flushMicro();
+    events.push("collapse-to-fit: sh 1000→300, clamp st 300→0; content-RO (no branch) + scroll event → reached-bottom");
+
+    // INTENDED (ChatView.tsx reached-bottom branch: "a clamp that landed us at
+    // the bottom"): a park with no reader intent is not protected — following
+    // re-engages and the pill unmounts. (gap < 0: content shorter than viewport.)
+    expect(pinRecord(container, scroll(), "not following (gap 300, no input-backed park)", events)).toEqual({
+      pill: false,
+      gap: -100,
+      startingMode: "not following (gap 300, no input-backed park)",
+      events,
+    });
+    expect(scroll().scrollTop).toBe(0);
+  });
+
+  // KNOWN mirror defect (plan 2026-12-07 §3 Decide: "intent lost by system
+  // contact"). The reached-bottom branch re-engages on a SYSTEM clamp exactly as
+  // it does for a genuine scroll-back-to-bottom: `readingParked()` only vetoes a
+  // fresh e-ink page write, and nothing consults the input-backed park
+  // (inputBackedAway) that onScrolled's scroll-away branch armed. The reader's
+  // deliberate park is silently converted back to tail-follow — the next turn
+  // then streams under their hands. `it.fails` pins the INTENDED behaviour: when
+  // this starts failing, the defect is fixed — flip it to `it`.
+  it.fails("P4b — an INPUT-backed park survives a collapse-to-fit clamp (KNOWN mirror defect: the clamp re-engages following)", async () => {
+    const h = await mountFollowingAtTail();
+    const { container, scroll, content } = h;
+    const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+    await parkReader(h, true, events);
+
+    setGeom(scroll(), { scrollTop: 0, scrollHeight: 300 });
+    ControllableRO.trigger(content());
+    scroll().dispatchEvent(new Event("scroll"));
+    await flushMicro();
+    events.push("collapse-to-fit: sh 1000→300, clamp st 300→0; content-RO (no branch) + scroll event → reached-bottom");
+
+    // INTENDED: the reader wheeled away to read; a layout clamp is not their
+    // scroll-back-to-bottom, so the park (and its pill) must survive.
+    expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+      pill: true,
+      gap: -100,
+      startingMode: "not following (input-backed park, gap 300)",
+      events,
+    });
+  });
+
+  it("P4c — an INPUT-backed park survives a collapse that does not reach the reader: the pill stays and the viewport keeps its content", async () => {
+    const h = await mountFollowingAtTail();
+    const { container, scroll, content } = h;
+    const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+    await parkReader(h, true, events);
+    let scrollCount = 0;
+    scroll().addEventListener("scroll", () => {
+      scrollCount++;
+    });
+
+    // A run ABOVE the reader's viewport collapses by 100px: scrollHeight
+    // 1000 → 900 and browser scroll-anchoring keeps the reader's content in
+    // place by moving scrollTop 300 → 200. Both notifications are delivered
+    // (observer, then the anchoring adjustment's scroll event; the engine's
+    // order is immaterial — not following, not restored, latch cleared by the
+    // genuine scroll-away, so the observer is a no-op here).
+    setGeom(scroll(), { scrollTop: UP_TOP - 100, scrollHeight: 900 });
+    ControllableRO.trigger(content());
+    await flushMicro();
+    scroll().dispatchEvent(new Event("scroll"));
+    await flushMicro();
+    events.push("collapse above: sh 1000→900, anchoring st 300→200; content-RO (no branch) + scroll event → still parked");
+    expect(scrollCount).toBe(1);
+
+    // INTENDED: a parked reader is never yanked by layout — the pill stays and
+    // the viewport keeps showing the same content (anchored 100px higher; the
+    // distance to the tail is unchanged at 900 − 200 − 400 = 300).
+    expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+      pill: true,
+      gap: 300,
+      startingMode: "not following (input-backed park, gap 300)",
+      events,
+    });
+    expect(scroll().scrollTop).toBe(UP_TOP - 100);
   });
 });

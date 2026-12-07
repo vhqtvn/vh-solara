@@ -1473,17 +1473,39 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
       if (following()) {
         const d = classifyScrollDelta({ previous: pinnedGeom, current, mode: "tail", following: true });
         if (d.intent === "user-scroll-up") {
-          // Genuine scroll-away since the last pin (residual outside epsilon
-          // after content+viewport+clamp accounted). Let it win; do NOT pin.
-          setFollowing(false);
-          setUserScrolledUp(true);
-          contentROArmedLatch = true; // system-driven arm → eligible for the recovery branch below
-          // Capture the PRE-arm gap (pinnedGeom still holds the previous frame's
-          // geometry here — the common tail advances it only after this branch).
-          preArmGap =
-            pinnedGeom.scrollHeight >= 0
-              ? pinnedGeom.scrollHeight - pinnedGeom.scrollTop - pinnedGeom.clientHeight
-              : Infinity;
+          // Input provenance (Approach A — the rule the read-mode servo below
+          // already applies): a layout frame is not a scroll event. A genuine
+          // gesture reaches onScrolled first, carrying fresh input, and owns
+          // the drop there. Without fresh input an up-residual on this frame
+          // is scroll-anchoring churn: content shrinking ABOVE the browser's
+          // anchor node while the tail grows moves scrollTop UP by the shrink
+          // with the newest content still on screen — indistinguishable from a
+          // scroll-up for the reducer (its churn guards cover viewport delta
+          // and DOWN content-insert only). Dropping there mounted ↓ Latest at
+          // a ≤ nearBottom() gap for a reader who never scrolled. Re-glue
+          // instead: following is still true here, so no parked or restored
+          // reader can enter this branch.
+          const freshInput = pendingInputAt !== 0 && Date.now() - pendingInputAt < INPUT_FRESHNESS_MS;
+          if (freshInput) {
+            // Fresh wheel/pointer/key since the last pin: keep round-0
+            // semantics — treat the residual as a genuine scroll-away (after
+            // content+viewport+clamp accounted). Let it win; do NOT pin.
+            setFollowing(false);
+            setUserScrolledUp(true);
+            contentROArmedLatch = true; // system-driven arm → eligible for the recovery branch below
+            // Capture the PRE-arm gap (pinnedGeom still holds the previous frame's
+            // geometry here — the common tail advances it only after this branch).
+            preArmGap =
+              pinnedGeom.scrollHeight >= 0
+                ? pinnedGeom.scrollHeight - pinnedGeom.scrollTop - pinnedGeom.clientHeight
+                : Infinity;
+          } else if (!holdActive() && current.scrollHeight >= 0) {
+            // No-input churn while following: stay glued to the tail (same
+            // holdActive suppression as the re-glue below; epsilon-guarded so
+            // a no-op frame writes nothing).
+            const target = Math.max(0, current.scrollHeight - current.clientHeight);
+            if (Math.abs(current.scrollTop - target) > 1) scrollEl.scrollTop = target;
+          }
         } else if (d.shouldScroll && d.newScrollTop !== undefined && !holdActive()) {
           // Layout churn (grow/shrink/viewport resize) while still following:
           // re-glue to the bottom. Epsilon-guarded inside the reducer against

@@ -1029,6 +1029,74 @@ test("an exact-bottom restore landing keeps the restored contract through releas
   expect(remove2.ok()).toBe(true);
 });
 
+// (12a-P5) The e-ink OFF sibling of (30) "restored-anchor reader … Latest ends
+//          the restore contract": a reader RESTORED at an anchor whose held
+//          position a system clamp lands at the EXACT content bottom (zero
+//          reader input) must find "↓ Latest" offered right there at the tail —
+//          the pill gate is `!following()`, geometry plays no part — and the
+//          pill is then the SOLE control that ends the contract: tapping it
+//          re-engages follow, ends the restore servo, and the next genuine
+//          bottom contact consumes the persisted anchor. Pins the S2 Decide
+//          row "a restore contract is active ⇒ the pill at the tail is
+//          intended" in the default profile. Same slow-tail staging as (12a).
+test("a restored reader at the exact bottom (e-ink OFF) is offered ↓ Latest at the tail; tapping it ends the restore contract", async ({ page, request }) => {
+  const tail = (op: string) =>
+    request.post(`/oc/fixture/slow-tail?session=slow&op=${op}`, {
+      headers: { "X-VH-CSRF": "1" },
+    });
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "vh.scroll.v2",
+      JSON.stringify({ v: 1, data: { slow: "sl2" } }),
+    );
+  });
+  const append1 = await tail("append");
+  expect(append1.ok()).toBe(true);
+  try {
+    await page.setViewportSize(VP);
+    await page.goto(projectUrl("/?session=slow"));
+    await expect(page.locator(".msg").first()).toBeVisible({ timeout: 10000 });
+    await page.locator(".chat-content.ready").waitFor({ state: "visible", timeout: 10000 });
+    await page.locator('[data-mid="slt8"]').waitFor({ state: "visible", timeout: 10000 });
+
+    // System-driven bottom contact with ZERO reader input: release the tail and
+    // let the browser clamp the held reader to the exact content bottom.
+    const remove1 = await tail("remove");
+    expect(remove1.ok()).toBe(true);
+    const gap = () =>
+      page.locator(".chat-scroll").evaluate((e: HTMLElement) => e.scrollHeight - e.scrollTop - e.clientHeight);
+    await expect.poll(async () => Math.abs(await gap()) <= 1, { timeout: 5000 }).toBe(true);
+
+    // The pill is offered AT the tail: following is still off (the restored
+    // contract survived the contact), so the state machine's only resume
+    // control is mounted with gap ≤ 1.
+    await expect(page.locator("button.jump")).toBeVisible({ timeout: 3000 });
+    expect(await gap()).toBeLessThanOrEqual(1);
+
+    // Tap: the explicit resume. Follow re-engages and the restore servo ends.
+    await page.locator("button.jump").click({ timeout: 5000 });
+    await expectFollowingTail(page);
+
+    // The PERSISTED anchor is consumed through the machine's established path —
+    // the reader's first genuine bottom contact afterwards (a real
+    // wheel-away-and-back, mirroring (30) and the O4 escape).
+    const center = await page.locator(".chat-scroll").evaluate((el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    await page.mouse.move(center.x, center.y);
+    await page.mouse.wheel(0, -60);
+    await expect(page.locator("button.jump")).toBeVisible({ timeout: 3000 });
+    await page.mouse.wheel(0, 100);
+    await expectFollowingTail(page);
+    const anchors = await page.evaluate(() => window.localStorage.getItem("vh.scroll.v2"));
+    expect(anchors ?? "").not.toContain("sl2");
+  } finally {
+    // CLEANUP: leave "slow" clean for sibling specs (reveal-gate opens it).
+    await tail("remove");
+  }
+});
+
 // (12b) A turn FINISHING must not yank a reader restored at an anchor —
 //       the busy→idle turn-finish recovery's restore-contract gate (C-F1,
 //       d3867ac), now landable because (12a) fixed the landing lottery that
