@@ -346,10 +346,13 @@
    AGENTS.md GPU-perf bans; it travels with the ChatView slice).
    Thinking block boundary — styled PER SIDE, not one box:
      top     — no border here: the header is the cap. Its rule lives with the
-               header (Part.module.css, `.reasoning.open > .tool-head
-               .reasoning-head::after`) and shows only while the block is open,
-               so this body starts flush under it (margin-top 0 — was 2px — or
-               the dashed sides would begin 2px below the rule).
+               header and shows only while the block is open; Part.module.css
+               selects it by ONE compound selector (never split it across a
+               line break — `.tool-head.reasoning-head` is a single element
+               carrying both classes):
+               `.reasoning.open > .tool-head.reasoning-head::after`.
+               The body therefore starts flush under the rule (margin-top 0 —
+               was 2px — or the dashed sides would begin 2px below it).
      sides   — 1px dashed var(--border): a lighter treatment than the tool
                rows' solid boxes, so the thinking reads as an aside.
      bottom  — 1px solid var(--border).
