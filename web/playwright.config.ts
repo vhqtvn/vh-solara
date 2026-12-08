@@ -57,13 +57,15 @@ export default defineConfig({
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    // Firefox runs ONLY the codeview regression. The parent<->iframe ready
+    // The FIRST firefox project: the codeview regression ONLY. (Firefox does
+    // not run the suite wholesale — this project and each narrow one below add
+    // one flow that needs a second engine.) The parent<->iframe ready
     // handshake can lose the open command on firefox (the child's vh-code:ready
     // is processed before the iframe `load` event, so the parent flushed through
     // a still-null frame reference) but not on chromium, which ordered them the
-    // other way and masked the bug. codeview.spec.ts is the one flow that needs
-    // a second engine. Scoped via testMatch so the serial, fixture-state-shared
-    // suite is NOT re-run wholesale on a second engine (flakiness/noise).
+    // other way and masked the bug. Scoped via testMatch so the serial,
+    // fixture-state-shared suite is NOT re-run wholesale on a second engine
+    // (flakiness/noise).
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: /codeview\.spec\.ts/ },
     // A SECOND firefox project, deliberately separate from the one above so
     // the codeview scoping stays untouched: exposes exactly ONE zoom-
@@ -101,6 +103,17 @@ export default defineConfig({
       use: { ...devices["Desktop Firefox"] },
       testMatch: /scroll-follow\.spec\.ts/,
       grep: /e-ink ON:/,
+    },
+    // Thinking block boundary on Firefox — the operator's actual engine, where
+    // the block outline (an ::after cap anchored on its header) and the
+    // bounded body's real-wheel reachability are asserted through Gecko's own
+    // layout and scroll model (fractional scrollTop, its own smooth scroll).
+    // Scoped via testMatch like the projects above so the serial,
+    // fixture-state-shared suite is NOT re-run wholesale on a second engine.
+    {
+      name: "firefox-thinking-boundary",
+      use: { ...devices["Desktop Firefox"] },
+      testMatch: /thinking-boundary\.spec\.ts$/,
     },
   ],
   webServer: useExistingWebServer
