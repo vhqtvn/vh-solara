@@ -710,8 +710,9 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
   let pendingInputAt = 0; // ms timestamp of the last physical input over the chat viewport region; 0 = none
   let inputBackedAway = false; // durable: the current off-tail episode is input-backed
   // P4 (S2b): the last content-size change the contentEl ResizeObserver
-  // OBSERVED, and the last one that shrank the content (ms timestamps; 0 =
-  // none). Stamped in that observer against the geometry baseline BEFORE any
+  // OBSERVED (or consumed; Rule A (b) zeroes contentResizeAt on use), and the
+  // last one that shrank the content (ms timestamps; 0 = none).
+  // Stamped in that observer against the geometry baseline BEFORE any
   // branch advances it, so they describe the layout frame itself. onScrolled
   // reads them as layout evidence the geometry classifier cannot supply: a
   // scroll event observed BEFORE the observer still holds the pre-layout
@@ -932,8 +933,8 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
   // able from the in-pane pill click. FORCE-UNFOLLOW is deliberately NOT
   // exposed: no native unfollow action exists and an at-bottom following=false
   // is re-engaged by the RO/self-heal recoveries (see tailFollow.ts). App.tsx
-  // mounts exactly one ChatView at a time (draft XOR session, in a Switch), so
-  // this single late binding is the active instance by construction.
+  // mounts exactly one ChatView at a time (draft XOR session, in a non-keyed
+  // <Show>), so the single late binding is the active instance by construction.
   onCleanup(bindChatTail(following, jumpToLatest));
 
   // E-ink profile settle-glue (auto-follow on settle): under the profile the
@@ -1359,6 +1360,13 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
         // wrong re-pin at the tail). The window is escape-scoped, and the
         // entering session has had no escape.
         einkEscapeAt = 0;
+        // Same cross-session hygiene for the P4 content-RO stamps: a stale
+        // contentResizeAt from the leaving session would vouch for the entering
+        // session's first scroll as that change's churn (a wrong absorption at
+        // the tail; pinned in ChatViewScrollResize P4-A10). The window is
+        // content-scoped, and the entering session has had no content change.
+        contentResizeAt = 0;
+        contentShrinkAt = 0;
         setReady(false);
         // Fallback reveal: if no content change fires the ResizeObserver (so
         // maybeRestore never runs), position + reveal on the next frame anyway.

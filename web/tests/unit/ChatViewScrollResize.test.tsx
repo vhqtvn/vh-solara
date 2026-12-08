@@ -53,6 +53,7 @@ import "./_matchMedia";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 
 // ChatView reads agents()/models() during render (the composer bar). Provide
 // minimal fixtures (same shape as ChatViewPartlessMessage.test.tsx) so the
@@ -168,22 +169,29 @@ import { clearReadAnchor } from "../../src/lib/scroll";
 // A completed assistant message with ZERO resident parts — the minimal message
 // shape that mounts cleanly in jsdom (no Part.tsx / markdown / streaming
 // rendering) while satisfying messages().length > 0 so the "↓ Latest" jump pill
-// (the DOM proxy for following()) can render.
+// (the DOM proxy for following()) can render. sid/mid parameterize the
+// session-switch pin (P4-A10): the entering session gets its own message so
+// no store state is shared with the leaving one.
 const SID = "s1";
-const seedPartless = (): void => {
-  setState("messages", SID, {
-    order: ["m1"],
+const seedPartless = (sid: string = SID, mid: string = "m1"): void => {
+  setState("messages", sid, {
+    order: [mid],
     byId: {
-      m1: {
-        id: "m1",
-        info: { id: "m1", sessionID: SID, role: "assistant", time: { created: 1000, completed: 2000 } },
+      [mid]: {
+        id: mid,
+        info: { id: mid, sessionID: sid, role: "assistant", time: { created: 1000, completed: 2000 } },
         partOrder: [],
         parts: {},
       },
     },
   });
-  setState("messagesDelivered", SID, true);
+  setState("messagesDelivered", sid, true);
 };
+
+// Sessions used beyond SID by the session-switch pin (P4-A10) — registered
+// per-test so afterEach can mirror the SID cleanup and no store state leaks
+// across tests on failure paths (ChatViewEinkEscapeFollow.test.tsx idiom).
+const extraSids: string[] = [];
 
 // Constants modelled on nearBottom()'s < 24px threshold.
 const SH = 1000; // scrollHeight (tall content)
@@ -247,6 +255,12 @@ function harnessAfter(): void {
   rafQueue.length = 0;
   setState("messages", SID, undefined as any);
   setState("messagesDelivered", SID, undefined as any);
+  for (const s of extraSids) {
+    setState("messages", s, undefined as any);
+    setState("messagesDelivered", s, undefined as any);
+    clearReadAnchor(s);
+  }
+  extraSids.length = 0;
   clearReadAnchor(SID);
   localStorage.clear();
 }
@@ -496,9 +510,13 @@ describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-e
   const TAIL = SH - PORT; // 600
   type PinRecord = { pill: boolean; gap: number; startingMode: string; events: string[] };
 
-  function mountView() {
-    const { container } = render(() => <ChatView sessionId={SID} />);
-    seedPartless();
+  // `session` (P4-A10): a session accessor instead of the fixed SID, so ONE
+  // mounted ChatView can be switched between sessions through a signal — the
+  // production shape (App.tsx reuses the instance across selection changes,
+  // so its component-scoped state travels with it).
+  function mountView(session: () => string = () => SID) {
+    const { container } = render(() => <ChatView sessionId={session()} />);
+    seedPartless(session());
     const scroll = () => container.querySelector(".chat-scroll") as HTMLDivElement;
     const content = () => container.querySelector(".chat-content") as HTMLDivElement;
     const main = () => container.querySelector(".chat-main") as HTMLElement;
@@ -519,8 +537,8 @@ describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-e
   // viewport is then placed at the real tail and the scroll event a browser
   // fires for that clamp is delivered: onScrolled classifies reached-bottom
   // (residual 0, following unchanged) and advances pinnedGeom to {TAIL, SH, PORT}.
-  async function mountFollowingAtTail() {
-    const h = mountView();
+  async function mountFollowingAtTail(session?: () => string) {
+    const h = mountView(session);
     await flushMicro();
     setGeom(h.scroll(), { scrollTop: 0, scrollHeight: SH, clientHeight: PORT });
     flushRaf();
@@ -753,9 +771,10 @@ describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-e
     const ANCHORED_SH = 948; // new tail = 948 − 400 = 548
 
     // (b) evidence: a streamed chunk grows the content (1000 → 1020) and the
-    // content RO re-glues to the new tail (620) — the size change is OBSERVED.
-    async function mountAfterStreamedChunk() {
-      const h = await mountFollowingAtTail();
+    // content RO re-glues to the new tail (620) — the size change is OBSERVED
+    // (contentResizeAt stamped).
+    async function mountAfterStreamedChunk(session?: () => string) {
+      const h = await mountFollowingAtTail(session);
       setGeom(h.scroll(), { scrollHeight: SH + 20 });
       ControllableRO.trigger(h.content()); // the chunk's RO frame: re-glue to 1020 − 400 = 620
       await flushMicro();
@@ -862,35 +881,56 @@ describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-e
       expect(scroll().scrollTop).toBe(620); // re-glued to the tail
     });
 
-    it("P4-A5 — the observer-evidenced absorption is ONE-SHOT: the next no-input scroll-up with no layout change since drops", async () => {
-      const { container, scroll } = await mountAfterStreamedChunk();
-      const events = [
-        "load: maybeRestore pins → following",
-        `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
-        "streamed chunk: sh 1000→1020, content-RO re-glue → st 620 (a content size change was observed)",
-      ];
-      setGeom(scroll(), { scrollTop: 617 });
-      scroll().dispatchEvent(new Event("scroll"));
-      await flushMicro();
-      events.push("net-zero frame + scroll event: absorbed (the one scroll event the observed change explains)");
-      expect(container.querySelector(".jump")).toBeNull(); // precondition: the layout-evidenced event was absorbed
+    it("P4-A5 — the observer-evidenced absorption is ONE-SHOT: a second no-input scroll-up IN the tail band, with no layout change since, drops", async () => {
+      // Frozen clock, A6's idiom, for the opposite purpose: the stamp is taken
+      // at t0 and the clock never advances, so CONTENT_CHURN_MS cannot expire
+      // between the two events. On a slow machine the second event must not
+      // drop merely because 300ms of wall time went by — the one-shot consume
+      // is the only thing left that can clear the evidence.
+      let now = Date.now();
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const { container, scroll } = await mountAfterStreamedChunk();
+        const events = [
+          "load: maybeRestore pins → following",
+          `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+          "streamed chunk: sh 1000→1020, content-RO re-glue → st 620 (a content size change was observed)",
+        ];
 
-      setGeom(scroll(), { scrollTop: 590 });
-      events.push("scroll event: st 590, sh 1020, ch 400 (gap 30); residual −27, contentDelta 0, NO new content RO");
-      scroll().dispatchEvent(new Event("scroll"));
-      await flushMicro();
-      events.push("scroll event: no input, the observed change was already consumed → drop");
+        // Event 1 — A4's frame exactly: absorbed on the observed change, which
+        // that absorption consumes, and the viewport is re-glued to 620.
+        setGeom(scroll(), { scrollTop: 617 });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push("net-zero frame + scroll event: st 617, sh 1020 (gap 3); residual −3, contentDelta 0; no input, the observed change vouches → churn → re-glue to 620 (the stamp is consumed)");
+        expect(scroll().scrollTop).toBe(620);
+        expect(container.querySelector(".jump")).toBeNull(); // precondition: the layout-evidenced event was absorbed
 
-      // INTENDED: one observed size change explains ONE scroll event (an anchoring
-      // adjustment dispatches one). A stale-input drag's second event carries no
-      // new layout evidence and must still drop — the reader can always park.
-      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
-        pill: true,
-        gap: 30,
-        startingMode: "following (tail, gap 0)",
-        events,
-      });
-      expect(scroll().scrollTop).toBe(590);
+        // Event 2 — the IDENTICAL frame with NO new content RO: the same gap 3
+        // (inside the 24px band), the same zero contentDelta, the same absent
+        // input. Nothing evidences this frame as layout any more, so it drops.
+        setGeom(scroll(), { scrollTop: 617 });
+        events.push("second net-zero frame + scroll event: st 617, sh 1020, ch 400 (gap 3); residual −3, contentDelta 0, NO new content RO");
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push("scroll event: no input, the observed change was already consumed → nothing vouches → drop");
+
+        // INTENDED: one observed size change explains ONE scroll event (an
+        // anchoring adjustment dispatches one). The second event sits at A4's
+        // geometry, so the tail band cannot be what forces this drop — the
+        // consumed stamp is the ONLY difference from A4. (An earlier form put
+        // this event at gap 30, outside the band: the band forced the drop and
+        // the one-shot consume was unverified.)
+        expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+          pill: true,
+          gap: 3,
+          startingMode: "following (tail, gap 0)",
+          events,
+        });
+        expect(scroll().scrollTop).toBe(617); // not re-glued over the drop
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
 
     it("P4-A6 — the observer-evidenced absorption is BOUNDED: the same net-zero frame drops once CONTENT_CHURN_MS has elapsed", async () => {
@@ -1003,6 +1043,79 @@ describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-e
         events,
       });
       expect(scroll().scrollTop).toBe(0); // not re-glued
+    });
+
+    // ─── P4 follow-up: the layout evidence is SESSION-scoped ─────────────────
+    //
+    // contentResizeAt / contentShrinkAt are plain variables of the ChatView
+    // instance, and App.tsx reuses ONE instance across selection changes (a
+    // non-keyed <Show>), so they travel with the component into the entering
+    // session unless the session-switch effect resets them — the same
+    // cross-session hygiene pendingInputAt, inputBackedAway and einkEscapeAt
+    // already get there (pinned for einkEscapeAt by ChatViewEinkEscapeFollow
+    // .test.tsx "session switch resets einkEscapeAt", which this mirrors).
+    it("P4-A10 — a session switch resets the content-RO stamps: the entering session's first no-input in-band scroll-up is NOT absorbed by the leaving session's content change", async () => {
+      // Frozen clock (A6's idiom): the leaving session's chunk stamps
+      // contentResizeAt at t0 and the clock never advances, so the window's
+      // expiry can never be what keeps Rule A (b) from vouching for the
+      // entering session's scroll event — only the reset can.
+      let now = Date.now();
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const [sid, setSid] = createSignal(SID);
+        const { container, scroll } = await mountAfterStreamedChunk(() => sid());
+        const events = [
+          "load: maybeRestore pins → following",
+          `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+          "s1 streamed chunk: sh 1000→1020, content-RO re-glue → st 620 (contentResizeAt stamped in the LEAVING session)",
+        ];
+
+        // Switch to s2 (seed + tail-restore). The switch effect's reset block
+        // runs here: it clears the geometry baseline and every sibling
+        // transient, and must clear the P4 stamps with them.
+        const SID2 = "s2";
+        extraSids.push(SID2);
+        setSid(SID2);
+        await flushMicro(); // the sessionId effect runs its reset block
+        seedPartless(SID2, "m2");
+        await flushMicro();
+        setGeom(scroll(), { scrollTop: 0, scrollHeight: SH, clientHeight: PORT });
+        flushRaf(); // switch effect's rAF fallback → maybeRestore(s2) tail-pin
+        await flushMicro();
+        expect(scroll().scrollTop).toBe(SH);
+        // The clamp's scroll event at the physical tail — mountFollowingAtTail's
+        // last step: reached-bottom, baseline {TAIL, SH, PORT}.
+        setGeom(scroll(), { scrollTop: TAIL });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push("switch → s2: seeded, maybeRestore tail-pin, clamp→tail scroll event: baseline {st 600, sh 1000, ch 400}, following");
+        expect(scroll().scrollTop).toBe(TAIL);
+        expect(container.querySelector(".jump")).toBeNull(); // following at s2's tail
+
+        // NO content RO in s2 — this session has had no layout frame. The
+        // no-input scroll-up at gap 3 carries no evidence of its own
+        // (contentDelta 0), so it is A3's shape and must keep the round-0
+        // drop. A contentResizeAt leaked from s1's chunk would vouch for it
+        // instead: absorbed, re-glued to 600, no pill.
+        setGeom(scroll(), { scrollTop: TAIL - 3 });
+        events.push("scroll event in s2: st 597, sh 1000, ch 400 (gap 3); residual −3, contentDelta 0, no input, NO content RO in s2");
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push("scroll event: no layout evidence in THIS session → drop");
+
+        // INTENDED: the stamps describe the session whose content the observer
+        // measured. The entering session's first scroll is judged on its own
+        // (empty) layout history: following drops, the pill mounts at gap 3.
+        expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+          pill: true,
+          gap: 3,
+          startingMode: "following (tail, gap 0)",
+          events,
+        });
+        expect(scroll().scrollTop).toBe(TAIL - 3); // NOT re-glued to the tail
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
   });
 
