@@ -6,10 +6,11 @@ import { onThemeApplied, resetCustomTheme, setCustomTheme, setThemeId } from "..
 // <meta name="theme-color"> must follow the ACTIVE theme's `--bg`: Android
 // Chrome paints a standalone PWA's status bar from the main-frame document's
 // meta, and index.html's static #0a0c10 is only the pre-boot / splash fallback
-// (kept in step with public/manifest.webmanifest — pinned by
-// tests/e2e/pwa.spec.ts). The real stylesheet cascade is exercised in the
-// browser by tests/e2e/pwa.spec.ts (boot) and theme-palette.spec.ts (every
-// catalog theme); this file pins the unit's own contract.
+// (kept equal to the manifest's theme_color — that AUTHORED pair is pinned by
+// tests/unit/themeColorFallbackParity.test.ts). The real stylesheet cascade is
+// exercised in the browser by tests/e2e/pwa.spec.ts (boot) and
+// theme-palette.spec.ts (every catalog theme); this file pins the unit's own
+// contract.
 //
 // jsdom limitation: it does NOT cascade stylesheet custom properties (the
 // app's stylesheets are not even loaded here), so `--bg` is set INLINE on
