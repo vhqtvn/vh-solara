@@ -21,6 +21,14 @@
 //      (web/public/manifest.webmanifest — the ONE manifest served to both
 //      frontends).
 //   3. the manifest's `background_color` equals its `theme_color`.
+//   4. that meta sits inside <head> — REPOSITORY CONVENTION, not something
+//      the platform enforces: the HTML Standard makes a named <meta>
+//      conforming only "where metadata content is expected", yet its
+//      theme-color algorithm still takes as candidates every theme-color
+//      meta in the document, in tree order, wherever it sits. A <body> meta
+//      would be non-conforming without being ignored. The runtime sync
+//      creates its own meta in <head> (src/themeColorMeta.ts); the authored
+//      fallback lives where that one does.
 //
 // (3) is REPOSITORY POLICY, not a platform requirement: the platform is free
 // to paint the splash from background_color and the status bar from
@@ -34,16 +42,38 @@
 // rule): a colour that differs only in case still trips.
 //
 // The parsing helpers are tiny and PURE so their failure modes are pinned
-// too: every red verdict (missing / duplicate / mismatch) has a negative
-// control built from a fixture string, not just a happy path over the real
-// files. They tolerate exactly what a formatter may change — attribute order,
-// quote style, line breaks inside the tag, attribute-name case — and nothing
-// else. Known limitation: a `>` inside an attribute value ends the tag early;
-// no real <meta> carries one.
+// too: every red verdict (missing / duplicate / outside <head> / mismatch)
+// has a negative control built from a fixture string, not just a happy path
+// over the real files. They tolerate exactly what a formatter may change —
+// attribute order, quote style, line breaks inside the tag, attribute-name
+// case — and nothing else. An UNQUOTED attribute value is deliberately NOT
+// read (fail closed): every attribute in both authored files is
+// double-quoted, and no HTML formatter is wired into either package.
+//
+// What the scanner skips — both blanks length-preserving, so an index into
+// the scanned text is an index into the source:
+//   - first, the whole of every <script …>…</script> and <style …>…</style>
+//     element: a `<!--` or a <meta …> literal inside an inline script or a
+//     style body is code, not markup, and must neither count as a meta nor
+//     open a comment that swallows the rest of the file;
+//   - then HTML comments — a commented-out <meta> is prose, not markup.
+//
+// Known limitations — a scanner, not an HTML tokenizer (none of these occurs
+// in either authored file):
+//   - a `>` inside an attribute value ends the tag early;
+//   - a raw-text OPEN tag written inside a comment (e.g. a commented-out
+//     `<script src=…>`) is not told apart from a real one: it blanks up to
+//     the next matching close tag, or to the end of the file when there is
+//     none;
+//   - only script and style bodies are skipped — a theme-color-looking
+//     literal in any other text container (e.g. <title>), or inside another
+//     tag's attribute value, still counts as a meta.
 //
 // It lives in web/tests/unit even though one of the surfaces is a host-web
-// file: host-web has NO unit lane — web's vitest is the repo's only unit lane
-// — and the default node environment makes plain fs reads fine here.
+// file: host-web has NO unit lane (Playwright e2e only), so web's vitest is
+// the repo's only JS unit lane — Go's co-located unit lane (lane 1 in
+// AGENTS.md) pins web assets too, e.g. pkg/web/highlight_parity_test.go —
+// and the default node environment makes plain fs reads fine here.
 import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -60,54 +90,97 @@ const HOST_INDEX_PATH = path.join(repoRoot, "host-web", "index.html");
 // copies are generated build output — never the thing to pin.)
 const MANIFEST_PATH = path.join(repoRoot, "web", "public", "manifest.webmanifest");
 
+/** Every <script …>…</script> and <style …>…</style> element WHOLE — open
+ *  tag, body, close tag — blanked length-preservingly. A raw-text element
+ *  with no close tag runs to the end of the file, exactly as a browser's
+ *  tokenizer reads it. Runs BEFORE comments are stripped (see the header). */
+function stripRawTextBodies(html: string): string {
+  return html.replace(
+    /<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
+    (element) => " ".repeat(element.length),
+  );
+}
+
 /** Blank HTML comments, length-preserving. A commented-out <meta> is prose,
  *  not markup — it must not count. */
 function stripHtmlComments(html: string): string {
   return html.replace(/<!--[\s\S]*?-->/g, (comment) => " ".repeat(comment.length));
 }
 
-/** Source text of every <meta …> tag (case-insensitive tag name; a tag may
- *  span lines). */
-function metaTags(markup: string): string[] {
-  return markup.match(/<meta\b[^>]*>/gi) ?? [];
+/** The markup the scanner reads: raw-text bodies blanked FIRST (a `<!--` or
+ *  a `<meta` inside an inline script / style body is code, not markup), then
+ *  comments. */
+function scannedMarkup(html: string): string {
+  return stripHtmlComments(stripRawTextBodies(html));
 }
 
 /** `attr="value"` pairs of ONE tag, keys lower-cased. Tolerates attribute
- *  order, double / single / no quotes and line breaks inside the tag. */
+ *  order, double / single quotes and line breaks inside the tag. An
+ *  UNQUOTED value is NOT read (fail closed — see the header). */
 function attrsOf(tag: string): Map<string, string> {
   const attrs = new Map<string, string>();
-  const attr = /([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  const attr = /([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   for (const m of tag.matchAll(attr)) {
-    attrs.set(m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? "");
+    attrs.set(m[1].toLowerCase(), m[2] ?? m[3] ?? "");
   }
   return attrs;
 }
 
-/** `content` of every <meta name="theme-color"> in document order, comments
+/** ONE theme-color meta as the scanner sees it: its `content` and the
+ *  [from, to) span its tag occupies in the scanned markup. */
+type ThemeColorTag = { content: string; from: number; to: number };
+
+/** Every theme-color meta in document order, comments and raw-text bodies
  *  excluded. The COMPLETE list, so a duplicate cannot hide behind a match. */
-function themeColorContents(html: string): string[] {
-  const contents: string[] = [];
-  for (const tag of metaTags(stripHtmlComments(html))) {
-    const attrs = attrsOf(tag);
+function themeColorTags(html: string): ThemeColorTag[] {
+  const markup = scannedMarkup(html);
+  const found: ThemeColorTag[] = [];
+  const tag = /<meta\b[^>]*>/gi; // case-insensitive tag name; a tag may span lines
+  for (let m = tag.exec(markup); m !== null; m = tag.exec(markup)) {
+    const attrs = attrsOf(m[0]);
     if ((attrs.get("name") ?? "").toLowerCase() === "theme-color") {
-      contents.push(attrs.get("content") ?? "");
+      found.push({ content: attrs.get("content") ?? "", from: m.index, to: m.index + m[0].length });
     }
   }
-  return contents;
+  return found;
+}
+
+/** `content` of every theme-color meta in document order, comments and
+ *  raw-text bodies excluded. */
+function themeColorContents(html: string): string[] {
+  return themeColorTags(html).map((tag) => tag.content);
+}
+
+/** The span BETWEEN a document's <head> open tag and its </head> close tag
+ *  (exclusive on both ends), as [from, to) indexes into the scanned markup;
+ *  null when the document has no such closed span. */
+function headSpan(html: string): [number, number] | null {
+  const markup = scannedMarkup(html);
+  const open = /<head\b[^>]*>/i.exec(markup);
+  if (open === null) return null;
+  const from = open.index + open[0].length;
+  const close = /<\/head\s*>/i.exec(markup.slice(from));
+  if (close === null) return null;
+  return [from, from + close.index];
 }
 
 /** Verdicts on ONE document's authored fallback against the manifest colour.
- *  Empty = pass. At most one problem: missing, else duplicate, else mismatch. */
+ *  Empty = pass. At most one problem: missing, else duplicate, else outside
+ *  <head>, else mismatch. */
 function fallbackProblems(label: string, html: string, manifestThemeColor: string): string[] {
-  const contents = themeColorContents(html);
-  if (contents.length === 0) {
+  const tags = themeColorTags(html);
+  if (tags.length === 0) {
     return [`${label}: no <meta name="theme-color"> in the source — no pre-boot / splash fallback`];
   }
-  if (contents.length > 1) {
-    const listed = contents.map((content) => `"${content}"`).join(", ");
-    return [`${label}: ${contents.length} theme-color metas (${listed}), exactly one required`];
+  if (tags.length > 1) {
+    const listed = tags.map((tag) => `"${tag.content}"`).join(", ");
+    return [`${label}: ${tags.length} theme-color metas (${listed}), exactly one required`];
   }
-  const content = contents[0];
+  const { content, from, to } = tags[0];
+  const head = headSpan(html);
+  if (head === null || from < head[0] || to > head[1]) {
+    return [`${label}: its theme-color meta is not inside a <head>…</head> span — the authored fallback belongs in <head>`];
+  }
   if (content !== manifestThemeColor) {
     return [`${label}: theme-color meta "${content}" != manifest theme_color "${manifestThemeColor}"`];
   }
@@ -151,11 +224,11 @@ describe("the authored static theme-color fallback ↔ web/public/manifest.webma
     expect(manifestPolicyProblems(colours)).toEqual([]);
   });
 
-  it("web/index.html: exactly ONE theme-color meta, equal to the manifest theme_color", () => {
+  it("web/index.html: exactly ONE theme-color meta, inside <head>, equal to the manifest theme_color", () => {
     expect(fallbackProblems("web/index.html", read(SPA_INDEX_PATH), colours.theme_color)).toEqual([]);
   });
 
-  it("host-web/index.html: exactly ONE theme-color meta, equal to the manifest theme_color", () => {
+  it("host-web/index.html: exactly ONE theme-color meta, inside <head>, equal to the manifest theme_color", () => {
     expect(fallbackProblems("host-web/index.html", read(HOST_INDEX_PATH), colours.theme_color)).toEqual([]);
   });
 });
@@ -165,6 +238,17 @@ describe("negative controls — the helpers' red paths (pure; fixture strings on
   const doc = (head: string): string =>
     `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="utf-8" />\n${head}\n  </head>\n  <body></body>\n</html>\n`;
   const MISSING = `fixture: no <meta name="theme-color"> in the source — no pre-boot / splash fallback`;
+  const OUTSIDE_HEAD = `fixture: its theme-color meta is not inside a <head>…</head> span — the authored fallback belongs in <head>`;
+
+  // Raw-text decoys. Each carries a literal that would be the RIGHT answer if
+  // it were read as markup, so "ignored" can never be mistaken for "found".
+  const SCRIPT_DECOY = `<script>
+      // a 1990s script-hiding opener, never closed inside the script: <!--
+      var stale = '<meta name="theme-color" content="#0a0c10" />';
+    </script>`;
+  const STYLE_DECOY = `<style>
+      /* <meta name="theme-color" content="#0a0c10" /> */
+    </style>`;
 
   it("one meta equal to the manifest colour passes", () => {
     expect(fallbackProblems("fixture", doc(META), "#0a0c10")).toEqual([]);
@@ -201,6 +285,63 @@ describe("negative controls — the helpers' red paths (pure; fixture strings on
   it("tolerates what a formatter may change: attribute order, quote style, line breaks, attribute-name case", () => {
     const html = doc(`<meta\n      content='#0a0c10'\n      NAME="Theme-Color"\n    />`);
     expect(fallbackProblems("fixture", html, "#0a0c10")).toEqual([]);
+  });
+
+  it("NOT tolerated — an unquoted attribute value is not read (fail closed)", () => {
+    // The quoted name still names the meta, but its unquoted content is not
+    // read: an EMPTY content, which can never equal the manifest colour.
+    const halfQuoted = doc(`<meta name="theme-color" content=#0a0c10 />`);
+    expect(themeColorContents(halfQuoted)).toEqual([""]);
+    expect(fallbackProblems("fixture", halfQuoted, "#0a0c10")).toEqual([
+      `fixture: theme-color meta "" != manifest theme_color "#0a0c10"`,
+    ]);
+    // Nothing quoted at all: nothing is read, so it is not a theme-color meta.
+    const unquoted = doc(`<meta name=theme-color content=#0a0c10 />`);
+    expect(themeColorContents(unquoted)).toEqual([]);
+    expect(fallbackProblems("fixture", unquoted, "#0a0c10")).toEqual([MISSING]);
+  });
+
+  it("raw-text bodies are code, not markup: a theme-color decoy inside <script> and <style> is ignored", () => {
+    const decoys = doc(`${SCRIPT_DECOY}\n${STYLE_DECOY}`);
+    // Alone they are no fallback at all — even carrying the right value.
+    expect(themeColorContents(decoys)).toEqual([]);
+    expect(fallbackProblems("fixture", decoys, "#0a0c10")).toEqual([MISSING]);
+    // Beside the real meta they are neither a duplicate nor a mismatch…
+    expect(fallbackProblems("fixture", doc(`${SCRIPT_DECOY}\n${STYLE_DECOY}\n${META}`), "#0a0c10")).toEqual([]);
+    // …while a REAL duplicate around them is still reported, and only the two
+    // genuine metas are listed: skipping raw text swallows no real markup.
+    const html = doc(`${META}\n${SCRIPT_DECOY}\n${STYLE_DECOY}\n<meta name="theme-color" content="#ffffff" />`);
+    expect(themeColorContents(html)).toEqual(["#0a0c10", "#ffffff"]);
+    expect(fallbackProblems("fixture", html, "#0a0c10")).toEqual([
+      `fixture: 2 theme-color metas ("#0a0c10", "#ffffff"), exactly one required`,
+    ]);
+  });
+
+  it("a `<!--` inside an inline script is code: it must not open a comment over what follows", () => {
+    // Raw text is skipped BEFORE comments. The other order would blank the
+    // script's `<!--` through the next real `-->` — taking the meta with it.
+    const html = doc(`${SCRIPT_DECOY}\n${META}\n<!-- a real comment, after the meta -->`);
+    expect(fallbackProblems("fixture", html, "#0a0c10")).toEqual([]);
+  });
+
+  it("a raw-text element with no close tag runs to the end of the file, as a browser reads it", () => {
+    // Everything after an unterminated <style> is style data, not markup.
+    const html = doc(`<style>\n      body { color: red; }\n${META}`);
+    expect(themeColorContents(html)).toEqual([]);
+    expect(fallbackProblems("fixture", html, "#0a0c10")).toEqual([MISSING]);
+  });
+
+  it("OUTSIDE <head> — the one meta sits after </head>: right count, right value, still red", () => {
+    const html = `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="utf-8" />\n  </head>\n  <body>\n    ${META}\n  </body>\n</html>\n`;
+    expect(themeColorContents(html)).toEqual(["#0a0c10"]);
+    expect(fallbackProblems("fixture", html, "#0a0c10")).toEqual([OUTSIDE_HEAD]);
+  });
+
+  it("OUTSIDE <head> — a document with no closed <head>…</head> cannot vouch for where its meta is", () => {
+    // No <head> at all…
+    expect(fallbackProblems("fixture", `<html>${META}</html>`, "#0a0c10")).toEqual([OUTSIDE_HEAD]);
+    // …and a <head> that never closes.
+    expect(fallbackProblems("fixture", `<html><head>${META}</html>`, "#0a0c10")).toEqual([OUTSIDE_HEAD]);
   });
 
   it("manifest: background_color != theme_color is red; equal passes", () => {
