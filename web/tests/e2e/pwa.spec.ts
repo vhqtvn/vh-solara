@@ -4,12 +4,23 @@ import { projectUrl } from "./util";
 test("PWA: manifest, icon and service worker are served and linked", async ({ page, baseURL }) => {
   await page.goto(projectUrl("/"));
 
-  // The manifest is linked from the document head. theme-color is static: the
-  // painted Dark canvas (`--bg` of :root.theme-dark), not the active theme.
+  // The manifest is linked from the document head. The theme-color meta reads
+  // #0a0c10 here because the fixture boots on the default `dark` theme, whose
+  // `--bg` IS #0a0c10 — the value is NOT static: index.html ships it as the
+  // pre-boot / splash fallback and src/themeColorMeta.ts keeps the meta in
+  // step with the ACTIVE theme (the pin below still holds for the default
+  // boot; the manifest agreement check further down relies on it).
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/manifest.webmanifest");
   const themeColorMeta = page.locator('meta[name="theme-color"]');
   await expect(themeColorMeta).toHaveAttribute("content", "#0a0c10");
   const metaThemeColor = await themeColorMeta.getAttribute("content");
+  // Runtime agreement, through the REAL cascade: the meta carries exactly what
+  // <html> computes for `--bg` (the boot sync ran — on a default-dark boot
+  // the resolved value and the static fallback coincide).
+  const computedBg = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+  );
+  expect(computedBg).toBe(metaThemeColor);
 
   // Manifest is reachable and declares an installable standalone app.
   const m = await page.request.get(`${baseURL}/manifest.webmanifest`);
@@ -31,6 +42,48 @@ test("PWA: manifest, icon and service worker are served and linked", async ({ pa
   const icon = await page.request.get(`${baseURL}/icon.svg`);
   expect(icon.ok()).toBeTruthy();
   expect(icon.headers()["content-type"]).toContain("svg");
+});
+
+// The runtime half of the theme-color contract: index.html's static value is
+// only the pre-boot / splash fallback (src/themeColorMeta.ts, wired in
+// src/index.tsx). Boot into a PERSISTED light theme and the meta must carry
+// that theme's canvas — Android Chrome paints a standalone PWA's status bar
+// from the main-frame meta, so a meta left at the static Dark value would put
+// a dark status bar over a light app. Theme is per-context client state, so
+// planting the key via an init script (it runs before any app script, on this
+// test's fresh context) leaves the shared fixture backend untouched. The
+// expected value is read from the page (the computed `--bg` of <html>) so the
+// pin is the AGREEMENT between meta and cascade; the literal only proves the
+// boot really landed on `light` and that the meta moved off the fallback.
+// (Headless browsers do not paint an OS status bar — the on-device outcome is
+// not demonstrable here; this proves the document-side contract only.)
+test("PWA: theme-color follows the persisted theme at boot (the static value is only the fallback)", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("vh.theme.v1", JSON.stringify({ v: 1, data: "light" }));
+  });
+  await page.goto(projectUrl("/"));
+
+  // `theme-light` as a whole class (NOT a prefix of `theme-light-scoped`).
+  await expect(page.locator("html")).toHaveClass(/(?:^|\s)theme-light(?:\s|$)/);
+  // The raw computed token (exactly what the sync copies into the meta) and
+  // the same value PAINTED on a probe and read back (engine-normalised).
+  // Chromium serialises the computed custom property as the shortest hex —
+  // "#fff" for the authored #ffffff — so the literal is pinned on the painted
+  // form only; the meta is pinned against the raw form it mirrors.
+  const { rawBg, paintedBg } = await page.evaluate(() => {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+    const probe = document.createElement("div");
+    probe.style.color = raw;
+    document.body.appendChild(probe);
+    const painted = getComputedStyle(probe).color;
+    probe.remove();
+    return { rawBg: raw, paintedBg: painted };
+  });
+  expect(paintedBg).toBe("rgb(255, 255, 255)"); // #ffffff — foundation/tokens.css :root.theme-light
+  expect(rawBg).not.toBe("#0a0c10"); // the meta moved off the static Dark fallback
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", rawBg);
 });
 
 test("PWA: raster icons, screenshots and protocol handler are declared and served", async ({ page, baseURL }) => {

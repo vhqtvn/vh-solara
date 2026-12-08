@@ -12,10 +12,14 @@
     <title>VHSolara</title>
     <!-- PWA: installable + auto-updating (see public/sw.js). -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- theme-color is the static Dark canvas: the `--bg` painted by
-         :root.theme-dark (src/styles/legacy/80-professional-pass.css). Keep it in
-         step with background_color / theme_color in public/manifest.webmanifest;
-         tests/e2e/pwa.spec.ts pins the agreement. -->
+    <!-- theme-color: STATIC pre-boot / splash fallback = the Dark canvas (the
+         `--bg` painted by :root.theme-dark, src/styles/legacy/
+         80-professional-pass.css). Keep this static value in step with
+         background_color / theme_color in public/manifest.webmanifest (the
+         splash color cannot follow a theme); tests/e2e/pwa.spec.ts pins the
+         agreement. At runtime src/themeColorMeta.ts (wired in src/index.tsx)
+         rewrites this meta to the ACTIVE theme's computed `--bg` — Android
+         Chrome paints a standalone PWA's status bar from the main-frame meta. -->
     <meta name="theme-color" content="#0a0c10" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <!-- iOS ignores SVG apple-touch-icons; ship the 192px PNG raster so the

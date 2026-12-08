@@ -69,6 +69,15 @@ interface Applied {
 
 const htmlClasses = (page: Page) => page.evaluate(() => Array.from(document.documentElement.classList));
 
+/** The document's theme-color meta content and the RAW `--bg` <html> computes
+ *  (no paint normalisation on either side: the runtime sync copies the
+ *  computed token verbatim into the meta). */
+const themeColorVsBg = (page: Page) =>
+  page.evaluate(() => ({
+    meta: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+    bg: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+  }));
+
 /** The applied palette of the CURRENT theme, read off <html>. */
 const readApplied = (page: Page, theme: Theme): Promise<Applied> =>
   page.evaluate(({ tokens, swatch }): Applied => {
@@ -129,6 +138,19 @@ test("every catalog theme applies the palette its picker swatch previews (bg, fg
     const light = Boolean(theme.light);
     expect.soft(got.classes.includes("theme-light-scoped"), `${theme.name}: light marker class`).toBe(light);
     expect.soft(got.colorScheme, `${theme.name}: computed color-scheme`).toBe(light ? "light" : "dark");
+
+    // (1b) The document's theme-color meta follows the pick: it carries exactly
+    //      the `--bg` <html> now computes (src/themeColorMeta.ts, fanned out
+    //      by every applyTheme()). Android Chrome paints a standalone PWA's
+    //      status bar from the main-frame meta, so a stale meta = a status bar
+    //      in the previous theme's colour. Synchronous with the class flip
+    //      above (same applyTheme() call), so a plain read is not racy.
+    const tc = await themeColorVsBg(page);
+    expect.soft(tc.bg, `${theme.name}: --bg computes on <html>`).not.toBe("");
+    expect.soft(
+      tc.meta,
+      `${theme.name}: theme-color meta carries the computed --bg (meta ${JSON.stringify(tc.meta)}, --bg ${JSON.stringify(tc.bg)})`,
+    ).toBe(tc.bg);
 
     // (2) The applied palette is the previewed swatch — or exactly the
     //     ledgered drift.

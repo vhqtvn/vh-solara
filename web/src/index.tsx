@@ -16,6 +16,7 @@ import { loadModels, models } from "./models";
 import { startLifecyclePolling } from "./opencode-lifecycle";
 import { applyTheme, onThemeApplied } from "./theme";
 import { broadcastTheme } from "./themeTokens";
+import { syncThemeColorMeta } from "./themeColorMeta";
 import { postCodeTheme } from "./code/frame";
 import { applyFont, applyMonoFont } from "./font";
 import "./prefs"; // import for side effect: DOM-affecting prefs apply reactively on load
@@ -102,6 +103,16 @@ if (standalone === "code") {
     broadcastTheme();
     postCodeTheme();
   });
+  // theme-color meta ↔ the active theme. Android Chrome paints a standalone
+  // PWA's status bar from the MAIN-FRAME document's meta — in the single-server
+  // posture that is this document (the folded posture's main frame is the host
+  // shell, which carries its own sync in host-web/src/theme.ts). index.html's
+  // static value is only the pre-boot fallback. Same registry as the pushes
+  // above, so EVERY apply route keeps the meta in step; plus ONE direct call,
+  // because the boot applyTheme() above ran before this listener existed. See
+  // themeColorMeta.ts.
+  syncThemeColorMeta();
+  onThemeApplied(syncThemeColorMeta);
   // Embed-gated document-liveness heartbeat (no-op when standalone). When this
   // SPA is embedded by the vh-solara host shell, it heartbeats so the host can
   // drive a per-pane "document alive / reloaded / no recent signal" indicator.
