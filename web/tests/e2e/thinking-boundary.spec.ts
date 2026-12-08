@@ -1,11 +1,11 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { projectUrl } from "./util";
 
 // Thinking block boundary (docs/ai/chat-activity-grouping.md, "Presentation —
 // Thinking block boundary") — the REAL-browser assertion for the outline of a
 // reasoning ("Thinking") block, and for its bounded body: a block longer than
-// the page's bound is clipped by the body's own viewport, and real wheel
-// input still reaches the end of it.
+// the page's bound is clipped by the body's own viewport, and real input
+// still reaches the end of it — a mouse wheel, and a touch drag on Chromium.
 //
 // Browser-only obligation (docs/ai/test-runtime-budget.md §1): the outline is
 // computed style and box geometry — a ::after pseudo-element's content,
@@ -15,18 +15,19 @@ import { projectUrl } from "./util";
 // seam; nor does it have a scrollport (no layout: scrollHeight and
 // clientHeight are both 0, and a wheel event moves nothing), which is what
 // the body's bound scenarios measure. The state change is a REAL click on the
-// header and the scroll is REAL wheel input over the body (trusted input
-// through the browser's event model), never a handler call or a scrollTop
-// write.
+// header and the scroll is REAL input over the body (trusted input through
+// the browser's event model — a mouse wheel everywhere, a touch drag where a
+// trusted touch route exists), never a handler call, a synthetic TouchEvent
+// or a scrollTop write.
 //
 // No font-dependent absolute value and no colour literal appears below: local
 // and CI font sets differ, so every font-dependent number — a height, where a
-// text run sits, how far a wheel has left to go — is compared only with
-// ITSELF (collapsed vs open, before vs after a notch) or with the page's own
-// bound (the body's computed max-height), and every colour with the token
-// resolved on the page. What is pinned is font-independent — the cap's 1px
-// thickness and its 20px inline start (the header's padding, the body's
-// margin) — in the three toggle states:
+// text run sits, how far a wheel notch or a touch drag has left to go — is
+// compared only with ITSELF (collapsed vs open, before vs after a gesture) or
+// with the page's own bound (the body's computed max-height), and every
+// colour with the token resolved on the page. What is pinned is
+// font-independent — the cap's 1px thickness and its 20px inline start (the
+// header's padding, the body's margin) — in the three toggle states:
 //
 //   collapsed    — no cap rule is generated (::after content `none`) and the
 //                  wrapper is exactly the header: nothing of the body shows
@@ -47,7 +48,7 @@ import { projectUrl } from "./util";
 // "Presentation — Thinking block boundary"): a block's content is clipped by
 // the body's own viewport at the page's max-height — natively, a partial last
 // line included; there is no fade, no mask and no clean-line guarantee. What
-// that must still give a reader (two scenarios, same session):
+// that must still give a reader (three scenarios, same session):
 //
 //   fits       — a block shorter than the bound keeps its content height (it
 //                is not stretched to the bound), nothing overflows its
@@ -56,6 +57,11 @@ import { projectUrl } from "./util";
 //                bound, its content does overflow, and real wheel input
 //                reaches the end of it: the block's last words come into
 //                view, leave it one notch up, and come back
+//   touch      — the same overflow, scrolled by a REAL touch drag instead of
+//                the wheel: the last words come into view, leave by one
+//                drag, and come back. Chromium only — a trusted touch drag
+//                needs the CDP touch route, which no other engine offers
+//                here; there the scenario is skipped, by name
 //
 // Fixture: pkg/fixtures/opencode.go session "demo". The outline scenarios use
 // message m6 — the tail turn's reasoning part p10 (a long, settled thinking).
@@ -64,13 +70,20 @@ import { projectUrl } from "./util";
 // default and the running shell p11 is the tail part. The block is scoped by
 // [data-mid], not a positional `.last()`: on a slow first boot the transcript
 // hydrates progressively, and a `.last()` resolved mid-arrival points at an
-// earlier turn's block. The overflow scenario is the same block; the fits
-// scenario is message m2's reasoning part p2r (one sentence). Both blocks are
-// mounted at boot, and both sit in a turn whose Activity group is open by
-// default. The transcript opens at the TAIL, so m2 is above the chat
-// viewport: the fits scenario first brings its header into view with
-// Playwright's own `scrollIntoViewIfNeeded` (the actionability scroll its
-// click would make anyway — never user wheel input).
+// earlier turn's block. The overflow scenarios are the same block; the fits
+// scenario is message m2's reasoning part p2r (one sentence). Both blocks sit
+// in a turn whose Activity group is open by default — but neither can be
+// assumed MOUNTED: a row mounts its parts lazily (Deferred.tsx — the eager
+// tail of the transcript at boot, an earlier row only once it is within the
+// observer's margin), and the serial lane's shared backend grows `demo`
+// while the suite runs. So every scenario mounts its block first through the
+// app's own mechanism — `mountThinking` scrolls the ROW into the transcript
+// viewport and waits for the parts, in a bounded loop that fails with the
+// cause — and the transcript opens at the TAIL, so the fits scenario then
+// brings its header into view; the touch scenario, before every drag, centres
+// the block in the chat viewport (the app's floating ↓ Latest button sits
+// over the bottom of the viewport and would otherwise cover the block's last
+// line). All are transcript scrolls — setup, never the input under test.
 //
 // Stable hooks: `.reasoning-body`, `.tool-head.reasoning-head`, `.tool-name`
 // and `.chat-content` are global classes; the wrapper is the header's parent
@@ -81,25 +94,23 @@ import { projectUrl } from "./util";
 // init script on this test's fresh context; in-memory stores), so there is
 // nothing to restore.
 //
-// Runtime budget (docs/ai/test-runtime-budget.md §2): ~7 s in Chromium
-// (measured 6.8–7.6 s) and ~10 s on the narrow `firefox-thinking-boundary`
-// project (measured 10.1–10.8 s) — six tests, each a full app boot plus the
-// app's own ~0.2 s disclosure transition (the clip animates open; the track
-// is awaited, never slept for). The overflow scenario adds its real wheel
-// notches and is the slowest test (~1.9 s Chromium / up to ~2.8 s Firefox);
-// no test exceeds ~3 s. The product-level source is the app boot and that
-// transition per test, not padding. What the ranges measure: the min–max of
-// seven targeted standard-config runs per engine on 2026-12-09 (Playwright
-// 1.65.0, Chromium 158 / Firefox headless, one worker). The per-run figures,
-// including any later re-run, are recorded in
-// docs/ai/chat-activity-grouping.md (ARG-18).
+// Runtime budget (docs/ai/test-runtime-budget.md §2): ~12 s in Chromium
+// (measured 12.2–12.8 s) and ~11 s on the narrow `firefox-thinking-boundary`
+// project (measured 11.0–11.4 s) — seven tests, one of them the touch
+// scenario, which Firefox skips. Each test is a full app boot plus the app's
+// own ~0.2 s disclosure transition (the clip animates open; the track is
+// awaited, never slept for). The touch scenario is the slowest test (~5 s in
+// Chromium): its real drags are made slowly enough not to fling, and at
+// phone width the block overflows its viewport several times over, so
+// reaching the end takes several gestures. The wheel scenario follows (~2 s
+// Chromium / ~3 s Firefox); nothing else exceeds ~2 s. The product-level
+// source is the app boot, that transition and — for the touch scenario — the
+// distance a finger has to cover, not padding. The ranges are the min–max of
+// three targeted standard-config runs per engine (2026-12-09, Playwright
+// 1.65.0, Chromium 158 / Firefox headless, one worker).
 
 type Theme = "dark" | "light";
 const THEMES: readonly Theme[] = ["dark", "light"];
-
-const HEAD = '.chat-content > .msg[data-mid="m6"] button.tool-head.reasoning-head';
-/** Message m2's reasoning part p2r — the block that fits (head comment). */
-const HEAD_SHORT = '.chat-content > .msg[data-mid="m2"] button.tool-head.reasoning-head';
 
 /** The shared `.open` modifier on the wrapper's (hashed) class list — a whole
  *  word, so a hashed class can never satisfy it. */
@@ -259,6 +270,44 @@ async function openDemo(page: Page, theme: Theme) {
   await expect(page.locator(".chat-content")).toHaveClass(READY);
 }
 
+/** How many times `mountThinking` scrolls a row into view before it gives
+ *  up, and how long it waits for the parts to appear after each scroll. */
+const MOUNT_SCROLLS = 3;
+const MOUNT_WAIT = 1500;
+
+/** The `Thinking` header of message `mid` of the demo transcript — MOUNTED.
+ *
+ * A row mounts its parts lazily (Deferred.tsx): at boot only the eager tail
+ * of the transcript renders, and an earlier row mounts once its placeholder
+ * is within the observer's margin of the transcript viewport — then stays
+ * mounted. The serial lane shares one fixture backend and an append-only
+ * store, so `demo` grows while the suite runs and m2 / m6 can drop out of the
+ * eager tail. The ROW itself always exists: scrolling it into view (a
+ * Playwright transcript scroll — setup, not the input under test) trips the
+ * observer, which is the app's own way of mounting a row.
+ *
+ * Bounded on purpose: when the row does not mount — the transcript grew past
+ * both the tail and the margin, or the row lost its reasoning part — this
+ * fails fast and names the cause instead of timing out on a locator. */
+async function mountThinking(page: Page, mid: string): Promise<Locator> {
+  const row = page.locator(`.chat-content > .msg[data-mid="${mid}"]`);
+  await expect(row, `message ${mid}: the demo transcript has no such row (fixture changed?)`).toHaveCount(1);
+  const head = row.locator("button.tool-head.reasoning-head");
+  for (let scrolls = 0; ; scrolls++) {
+    if ((await head.count()) === 1) return head;
+    if (scrolls === MOUNT_SCROLLS) {
+      throw new Error(
+        `the Thinking block of message ${mid} is not mounted after ${scrolls} scrolls of its row into the ` +
+          "transcript viewport: a row mounts its parts only inside the eager tail or within the deferred " +
+          "observer's margin (Deferred.tsx), so the demo transcript grew past both — or the row lost its " +
+          "reasoning part",
+      );
+    }
+    await row.scrollIntoViewIfNeeded();
+    await head.waitFor({ state: "attached", timeout: MOUNT_WAIT }).catch(() => undefined);
+  }
+}
+
 /** COLLAPSED — the default for a non-tail reasoning part: nothing of the
  *  outline exists and nothing of the body shows. Returns the header's box in
  *  this state, the reference the open state is compared with. */
@@ -338,7 +387,7 @@ async function assertOutline(page: Page, head: Locator, collapsed: Box) {
  *  on the header. */
 async function assertBoundary(page: Page, theme: Theme) {
   await openDemo(page, theme);
-  const head = page.locator(HEAD);
+  const head = await mountThinking(page, "m6");
   const wrap = wrapper(head);
   const body = bodyOf(head);
   await expect(head).toBeVisible();
@@ -388,8 +437,10 @@ test.describe("phone viewport, touch (390×844)", () => {
 
 // ---- The body's bound (head comment) ---------------------------------------
 //
-// One theme and the lane's default viewport: the outline itself is covered
-// per theme and viewport above, and a scrollport depends on neither.
+// One theme throughout: the outline itself is covered per theme and viewport
+// above, and a scrollport depends on neither. Viewports: the lane's default
+// for the wheel scenarios; the phone touch context for the touch scenario (a
+// touch drag needs a touch-enabled context).
 
 /** The body's box against the page's own bound, all read from the element. */
 interface Bound {
@@ -427,24 +478,20 @@ const AT_LIMIT = 1;
 const MAX_NOTCHES = 32;
 
 /** How much of the body's overflow is still to be scrolled toward `edge`.
- *  scrollTop is only ever READ here — the scrolling itself is wheel input. */
+ *  scrollTop is only ever READ here — the scrolling itself is real input. */
 const remaining = (body: Locator, edge: "top" | "end"): Promise<number> =>
   body.evaluate((el, e) => {
     const b = el as HTMLElement;
     return e === "top" ? b.scrollTop : b.scrollHeight - b.clientHeight - b.scrollTop;
   }, edge);
 
-/** One real wheel notch over the body, then a wait until it has LANDED: the
- *  offset moved, and then held still across two reads. (Smooth scroll animates
- *  a notch over 100–270 ms; a notch issued mid-animation would be measured
- *  against a moving target.) The pointer is re-placed on the body before
- *  EVERY notch, the way a reader keeps it there. */
-async function wheelNotch(page: Page, body: Locator, edge: "top" | "end", dy: number) {
-  await body.hover();
-  const before = await remaining(body, edge);
+/** Wait until a scroll gesture has LANDED: the offset toward `edge` moved
+ *  (from `before`), and then held still across two reads. (Smooth scroll and
+ *  touch momentum animate a gesture over 100–300 ms; a gesture issued
+ *  mid-animation would be measured against a moving target.) */
+async function landed(body: Locator, edge: "top" | "end", before: number, gesture: "wheel notch" | "touch drag") {
   let last = before;
   let held = 0;
-  await page.mouse.wheel(0, dy);
   await expect
     .poll(
       async () => {
@@ -453,9 +500,19 @@ async function wheelNotch(page: Page, body: Locator, edge: "top" | "end", dy: nu
         last = now;
         return held >= 2;
       },
-      { message: `the wheel notch towards the ${edge} landed`, intervals: [40, 50, 60, 80] },
+      { message: `the ${gesture} towards the ${edge} landed`, intervals: [40, 50, 60, 80] },
     )
     .toBe(true);
+}
+
+/** One real wheel notch over the body, then a wait until it has landed. The
+ *  pointer is re-placed on the body before EVERY notch, the way a reader
+ *  keeps it there. */
+async function wheelNotch(page: Page, body: Locator, edge: "top" | "end", dy: number) {
+  await body.hover();
+  const before = await remaining(body, edge);
+  await page.mouse.wheel(0, dy);
+  await landed(body, edge, before, "wheel notch");
 }
 
 /** Scroll the body to `edge` with real wheel notches, each capped at the
@@ -540,11 +597,12 @@ const TAIL = "across runs.";
 test.describe("the body's bound", () => {
   test("a block that fits keeps its content height, does not overflow, and gets the outline", async ({ page }) => {
     await openDemo(page, "dark");
-    const head = page.locator(HEAD_SHORT);
-    // The transcript opens at the tail, so m2 is above the chat viewport: one
-    // scroll of the transcript brings its header into view (Playwright's own
-    // `scrollIntoViewIfNeeded`, not user wheel input). Nothing else is
-    // touched.
+    // m2 is an EARLY row: mount it through the app's own mechanism first (a
+    // grown transcript defers it — mountThinking fails with the cause if it
+    // does not mount), then bring its header into view: the transcript opens
+    // at the tail. Playwright's own transcript scrolls — setup, not the input
+    // under test.
+    const head = await mountThinking(page, "m2");
     await head.scrollIntoViewIfNeeded();
 
     const collapsed = await assertCollapsed(head);
@@ -567,7 +625,7 @@ test.describe("the body's bound", () => {
     page,
   }) => {
     await openDemo(page, "dark");
-    const head = page.locator(HEAD);
+    const head = await mountThinking(page, "m6");
     const body = bodyOf(head);
 
     const collapsed = await assertCollapsed(head);
@@ -610,6 +668,174 @@ test.describe("the body's bound", () => {
     expect(tail.onScreen, "one notch up from the end: the last words are not on screen").toBe(false);
 
     await wheelTo(page, body, "end");
+    tail = await glyphs(body, "last");
+    expect(tail.place, "back at the end: the last words are in view again").toBe("in");
+    expect(tail.onScreen, "back at the end: the last words are on screen again").toBe(true);
+  });
+});
+
+// ---- Touch reachability (head comment, `touch`) -----------------------------
+//
+// A trusted touch drag needs a touch-enabled context and the CDP touch route
+// (read-position.spec.ts's technique): `Input.dispatchTouchEvent` drives the
+// browser's own touch handling — nothing here dispatches a synthetic
+// TouchEvent or writes scrollTop. hasTouch WITHOUT isMobile, the "P4 Rule B"
+// context scroll-follow.spec.ts established (isMobile is Chromium-only).
+
+/** One drag's recipe — input SYNTHESIS, not evidence. Chromium starts a fling
+ *  when a finger lifts while it is still moving, and a fling overshoots the
+ *  body's limit into the transcript; so the finger moves in small steps a
+ *  frame apart, rests one sample, HOLDS still, and only then lifts: the
+ *  scroll lands with the gesture. (The cadence and the hold are what a
+ *  careful hand does — the outcome is always read back from the page, never
+ *  assumed from the timing.) */
+const DRAG_STEPS = 9;
+const DRAG_CADENCE = 16;
+const DRAG_HOLD = 120;
+/** Where the finger goes down, inset from the body's edge it travels AWAY
+ *  from — and keeps clear of the viewport's edge. */
+const DRAG_INSET = 12;
+/** The least one drag travels (px): below the touch slop a drag moves
+ *  nothing. */
+const MIN_DRAG = 60;
+/** A hang guard, not a budget (same as MAX_NOTCHES). */
+const MAX_DRAGS = 32;
+
+/** Transcript SETUP, never the input under test: centre the body in the chat
+ *  viewport, instantly. The finger then has room above (or below) it, and the
+ *  app's floating "↓ Latest" button — shown at the bottom of the viewport
+ *  whenever the reader is parked away from the tail, as on a grown transcript
+ *  — cannot cover the block's last line. (A scroll that merely fits the body
+ *  in leaves its bottom edge flush with the viewport's, right under that
+ *  button.) */
+const frame = (body: Locator) =>
+  body.evaluate(
+    (el) => (el as HTMLElement).scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }),
+  );
+
+/** One real touch drag over the body: a finger comes down ON the body and
+ *  travels `travel` px toward `edge` — never more than the screen allows —
+ *  then lifts; the scroll is awaited exactly like a wheel notch. The finger
+ *  is RE-AIMED before every drag: the transcript may have moved under it (a
+ *  drag that hits the body's limit can chain into the transcript), so the
+ *  start point is chosen by hit-testing the body itself. */
+async function touchDrag(page: Page, cdp: CDPSession, body: Locator, edge: "top" | "end", travel: number) {
+  await frame(body);
+  const from = await body.evaluate((el, a) => {
+    const b = el as HTMLElement;
+    const r = b.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    // Toward the END the finger travels UP, so it starts at the body's
+    // bottom; toward the TOP it travels DOWN, from the body's top. The centre
+    // is the fallback when that edge is covered.
+    const edgeY = a.edge === "end" ? r.bottom - a.inset : r.top + a.inset;
+    const inside = (y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit !== null && b.contains(hit);
+    };
+    const y = inside(edgeY) ? edgeY : r.top + r.height / 2;
+    return {
+      x,
+      y,
+      ok: inside(y),
+      // How far the finger can travel before it leaves the viewport.
+      room: a.edge === "end" ? y - a.inset : window.innerHeight - a.inset - y,
+    };
+  }, { edge, inset: DRAG_INSET });
+  if (!from.ok) {
+    throw new Error(`touchDrag(${edge}): no point of the body is touchable — it is off screen or covered`);
+  }
+  const distance = Math.min(travel, from.room);
+  const toward = edge === "end" ? -1 : 1;
+  const point = (dy: number) => [{ x: from.x, y: from.y + dy, id: 1 }];
+  const before = await remaining(body, edge);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(0) });
+  for (let i = 1; i <= DRAG_STEPS; i++) {
+    await page.waitForTimeout(DRAG_CADENCE);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: point((toward * distance * i) / DRAG_STEPS),
+    });
+  }
+  // The finger rests one sample, then holds still, before it lifts.
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(toward * distance) });
+  await page.waitForTimeout(DRAG_HOLD);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await landed(body, edge, before, "touch drag");
+}
+
+/** Scroll the body to `edge` with real touch drags, each no longer than the
+ *  screen allows. Resolves once the body is at its limit. (A drag that hits
+ *  the limit lands there and stops; the next one is only issued when
+ *  something is still left, so no drag ever STARTS at the limit — which is
+ *  what would chain into the transcript.) */
+async function touchTo(page: Page, cdp: CDPSession, body: Locator, edge: "top" | "end") {
+  for (let drags = 0; ; drags++) {
+    const left = await remaining(body, edge);
+    if (left <= AT_LIMIT) return;
+    if (drags === MAX_DRAGS) {
+      throw new Error(`touchTo(${edge}): the body is still ${left}px from its limit after ${drags} drags`);
+    }
+    await touchDrag(page, cdp, body, edge, Math.max(MIN_DRAG, left));
+  }
+}
+
+// hasTouch WITHOUT isMobile — scroll-follow.spec.ts's "P4 Rule B" context: a
+// touch-capable, phone-sized viewport that Firefox accepts too (isMobile is
+// Chromium-only).
+test.describe("the body's bound — touch (390×844)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a block that overflows is scrolled to its end — and back — by real touch drags", async ({ page, browserName }) => {
+    // Engine coverage, stated: a trusted touch drag needs the CDP touch
+    // route, which is Chromium's. Elsewhere this scenario is SKIPPED, never
+    // faked with synthetic events — the wheel scenario carries the claim
+    // there.
+    test.skip(
+      browserName !== "chromium",
+      "no trusted touch-drag route on this engine: Playwright 1.65.0 answers newCDPSession with " +
+        '"CDP session is only available in Chromium", and page.touchscreen offers only tap',
+    );
+    const cdp = await page.context().newCDPSession(page);
+    await openDemo(page, "dark");
+    const head = await mountThinking(page, "m6");
+    const body = bodyOf(head);
+
+    const collapsed = await assertCollapsed(head);
+
+    await head.click();
+    await trackOpen(head);
+    await assertOutline(page, head, collapsed);
+
+    const bound = await readBound(body);
+    expect(px100(bound.boxHeight), "overflows (touch): the body's border box is exactly the bound").toBe(
+      px100(bound.maxHeight),
+    );
+    expect(bound.scrollHeight, "overflows (touch): there is content beyond the body's viewport").toBeGreaterThan(
+      bound.clientHeight,
+    );
+
+    // Start from a known end, as the wheel scenario does.
+    await touchTo(page, cdp, body, "top");
+    let tail = await glyphs(body, "last");
+    expect(tail.text, "at the top: the content's last words are identified").toBe(TAIL);
+    expect(tail.place, "at the top: the last words are below the viewport — not yet seen").toBe("below");
+    expect((await glyphs(body, "first")).place, "at the top: the first words are in view").toBe("in");
+
+    await touchTo(page, cdp, body, "end");
+    tail = await glyphs(body, "last");
+    expect(tail.place, "at the end: the last words are inside the viewport").toBe("in");
+    expect(tail.onScreen, "at the end: the last words are on screen, not clipped away").toBe(true);
+    expect((await glyphs(body, "first")).place, "at the end: the first words have scrolled out above").toBe("above");
+
+    // Leave the end by one drag — the wheel scenario's notch distance — and
+    // come back.
+    await touchDrag(page, cdp, body, "top", NOTCH);
+    tail = await glyphs(body, "last");
+    expect(tail.place, "one drag down from the end: the last words are out of view again").toBe("below");
+    expect(tail.onScreen, "one drag down from the end: the last words are not on screen").toBe(false);
+
+    await touchTo(page, cdp, body, "end");
     tail = await glyphs(body, "last");
     expect(tail.place, "back at the end: the last words are in view again").toBe("in");
     expect(tail.onScreen, "back at the end: the last words are on screen again").toBe(true);
