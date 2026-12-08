@@ -31,6 +31,19 @@
          let the build namespace it under /host/ — pinned by
          host-web/tests/folded-e2e/folded-manifest.spec.ts. -->
     <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- theme-color: STATIC first-paint / splash fallback = the default dark
+         `--bg` (:root in src/styles/tokens.css), kept in step with
+         background_color / theme_color in the shared web/public/
+         manifest.webmanifest (a splash colour cannot follow a theme; Vite
+         does not rewrite <meta> tags). Android Chrome paints a standalone
+         PWA's status bar from the MAIN-FRAME document's meta — in the folded
+         posture that main frame is THIS page, never the /app pane iframes —
+         so src/theme.ts (applyHostTheme, every apply route) rewrites it to
+         the active theme's computed `--bg` at boot and on each theme change.
+         The inline pre-paint script below runs before the stylesheet loads
+         and cannot read `--bg`; until the entry bundle runs, this static
+         value is what the browser sees. -->
+    <meta name="theme-color" content="#0a0c10" />
     <!-- Pre-paint HOST theme (no first-paint flash): set .theme-<id> on
          <html> before anything renders, from the host's OWN storage key
          (vh-host:theme:v1 — the embedded SPAs keep their independent

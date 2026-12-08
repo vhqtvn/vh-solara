@@ -55,6 +55,30 @@ async function openSettings(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="settings-popover"]')).toBeVisible();
 }
 
+/** The host document's theme-color meta content and the RAW `--bg` <html>
+ *  computes. The runtime sync (src/theme.ts applyHostTheme →
+ *  syncThemeColorMeta) copies the computed token VERBATIM into the meta, so
+ *  both sides are read raw — no paint normalisation. Why it matters: Android
+ *  Chrome paints a standalone PWA's status bar from the MAIN-FRAME document's
+ *  meta, and in the folded production posture that main frame is this host
+ *  shell (the /app pane iframes are invisible to it). Headless browsers do
+ *  not paint an OS status bar — these assertions prove the document-side
+ *  contract only; the on-device outcome is not demonstrable here. */
+const themeColorVsBg = (page: Page) =>
+  page.evaluate(() => ({
+    meta: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+    bg: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+  }));
+
+/** index.html's static theme-color fallback = the default dark `--bg` (:root
+ *  in src/styles/tokens.css) = the shared manifest's theme_color. */
+const THEME_COLOR_DARK = "#0a0c10";
+/** solarized-light `--bg` and dracula `--bg` (their :root.theme-<id> blocks).
+ *  Neither hex is shortenable, so every engine's serialized computed token is
+ *  the authored literal (Chromium shortens e.g. #ffffff to #fff). */
+const THEME_COLOR_SOLARIZED_LIGHT = "#fdf6e3";
+const THEME_COLOR_DRACULA = "#282a36";
+
 test.describe("settings popover", () => {
   test.beforeEach(async ({ page }) => {
     // Clear persisted state BEFORE the app boots: addInitScript runs on the
@@ -381,6 +405,12 @@ test.describe("settings popover", () => {
 
     // Default: dark — which IS the :root palette, so NO theme- class is set.
     await expect(html).not.toHaveClass(/theme-/);
+    // …and the theme-color meta holds the Dark canvas — index.html's static
+    // value, which the boot applyHostTheme() re-affirms (meta == computed --bg;
+    // on this boot the static fallback and the resolved value coincide).
+    const bootTc = await themeColorVsBg(page);
+    expect(bootTc.bg, "default-dark --bg on <html>").toBe(THEME_COLOR_DARK);
+    expect(bootTc.meta, "theme-color meta at the default-dark boot").toBe(bootTc.bg);
 
     // Open the picker via the "Theme…" menu item.
     await openSettings(page);
@@ -413,6 +443,14 @@ test.describe("settings popover", () => {
     );
     expect(await page.evaluate(() => localStorage.getItem("vh.theme.v1"))).toBeNull();
 
+    // The theme-color meta FOLLOWED the pick: it carries exactly the `--bg`
+    // <html> computes — the light canvas, no longer the static Dark fallback
+    // (otherwise a standalone PWA keeps a dark status bar over a light theme).
+    const lightTc = await themeColorVsBg(page);
+    expect(lightTc.bg, "solarized-light --bg on <html>").toBe(THEME_COLOR_SOLARIZED_LIGHT);
+    expect(lightTc.meta, "theme-color meta follows the LIGHT theme's --bg").toBe(lightTc.bg);
+    expect(lightTc.meta, "the static Dark fallback was replaced").not.toBe(THEME_COLOR_DARK);
+
     await page.screenshot({
       path: path.join(VISION_DIR, "06-theme-picker-light.png"),
       fullPage: true,
@@ -425,6 +463,10 @@ test.describe("settings popover", () => {
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme))
       .toBe("dark");
+    // …and flips the theme-color meta back to a DARK theme's own canvas.
+    const draculaTc = await themeColorVsBg(page);
+    expect(draculaTc.bg, "dracula --bg on <html>").toBe(THEME_COLOR_DRACULA);
+    expect(draculaTc.meta, "theme-color meta follows the DARK theme's --bg").toBe(draculaTc.bg);
 
     // Re-pick the light theme for the persistence half, then back out to the
     // menu (the picker is a view INSIDE the settings popover).
@@ -445,6 +487,12 @@ test.describe("settings popover", () => {
       await expect
         .poll(() => page2.evaluate(() => getComputedStyle(document.body).backgroundColor))
         .toBe("rgb(253, 246, 227)");
+      // The BOOT path of the theme-color sync (the relaunch of an installed
+      // PWA): the entry bundle's applyHostTheme() hands the meta off the
+      // static fallback to the persisted theme's canvas.
+      await expect
+        .poll(async () => (await themeColorVsBg(page2)).meta, { message: "fresh page: theme-color meta at boot" })
+        .toBe(THEME_COLOR_SOLARIZED_LIGHT);
     } finally {
       await page2.close();
     }
@@ -512,6 +560,13 @@ test.describe("settings popover", () => {
       const cls = await page2.evaluate(() => document.documentElement.className);
       expect(cls).toContain("theme-solarized-light");
       expect(cls).toContain("host-theme-light");
+      // theme-color in the held state is STILL the static fallback: the inline
+      // script runs before the stylesheet loads, so it cannot read `--bg`. The
+      // handoff belongs to the entry bundle's applyHostTheme() — pinned right
+      // after the release below (this is the documented first-paint window).
+      expect((await themeColorVsBg(page2)).meta, "pre-bundle: static theme-color").toBe(
+        THEME_COLOR_DARK,
+      );
 
       // Release: the module boots, applyHostTheme() re-applies idempotently —
       // the classes survive the handoff (no flash back to dark).
@@ -519,6 +574,11 @@ test.describe("settings popover", () => {
       await nav;
       await expect(page2.locator("html")).toHaveClass(/theme-solarized-light/);
       await expect(page2.locator("html")).toHaveClass(/host-theme-light/);
+      // …and the same apply handed theme-color off the static fallback to the
+      // persisted theme's canvas.
+      await expect
+        .poll(async () => (await themeColorVsBg(page2)).meta, { message: "theme-color meta after the entry bundle ran" })
+        .toBe(THEME_COLOR_SOLARIZED_LIGHT);
     } finally {
       releaseEntry();
       await page2.close();
@@ -549,16 +609,27 @@ test.describe("settings popover", () => {
       await page.locator('[data-testid="theme-dracula"]').click();
       await expect(page.locator("html")).toHaveClass(/theme-dracula/);
       await expect(htmlB).toHaveClass(/theme-dracula/);
+      // B's theme-color meta tracked the SAME storage route (the listener
+      // calls applyHostTheme, which owns the sync).
+      await expect
+        .poll(async () => (await themeColorVsBg(pageB)).meta, { message: "B: theme-color tracks the dark theme" })
+        .toBe(THEME_COLOR_DRACULA);
 
       // dark → LIGHT: the light marker flips too (light-only adjustments).
       await page.locator('[data-testid="theme-solarized-light"]').click();
       await expect(htmlB).toHaveClass(/theme-solarized-light/);
       await expect(htmlB).toHaveClass(/host-theme-light/);
+      await expect
+        .poll(async () => (await themeColorVsBg(pageB)).meta, { message: "B: theme-color tracks the light theme" })
+        .toBe(THEME_COLOR_SOLARIZED_LIGHT);
 
       // light → default dark: every theme class clears in B (dark IS :root).
       await page.locator('[data-testid="theme-dark"]').click();
       await expect(htmlB).not.toHaveClass(/theme-/);
       await expect(htmlB).not.toHaveClass(/host-theme-light/);
+      await expect
+        .poll(async () => (await themeColorVsBg(pageB)).meta, { message: "B: theme-color back to the default dark canvas" })
+        .toBe(THEME_COLOR_DARK);
 
       // No reload ever happened in B (sentinel intact) — the classes moved
       // through the storage listener, live.

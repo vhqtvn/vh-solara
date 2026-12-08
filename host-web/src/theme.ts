@@ -62,9 +62,44 @@ function readStored(): string {
 const [hostTheme, setHostThemeState] = createSignal<string>(readStored());
 export { hostTheme };
 
+/** Rewrite <meta name="theme-color"> to the active theme's computed `--bg`.
+ *
+ * Android Chrome paints a standalone PWA's status bar from the MAIN-FRAME
+ * document's theme-color meta, and in the folded production posture that main
+ * frame is THIS host shell (the /app pane iframes are invisible to it). The
+ * static value in index.html (#0a0c10) only covers first paint — the inline
+ * pre-paint script runs before the stylesheet loads, so it cannot read `--bg`
+ * — and is kept in step with the shared web/public/manifest.webmanifest.
+ *
+ * Reads the COMPUTED token off <html>: one read covers the class-less :root
+ * default (dark) and every `.theme-<id>` block, so no palette value lives
+ * here. The value written is the engine's serialized token, verbatim
+ * (Chromium shortens #ffffff to #fff — still a valid colour). No-op while the
+ * token computes empty (stylesheets not applied yet): the previous value
+ * stays rather than being blanked. An unchanged value skips the DOM write.
+ *
+ * Own copy of the SPA's web/src/themeColorMeta.ts on purpose: the host keeps
+ * an independent leaf theme module (see the header), the two frontends are
+ * built and reviewed separately, and the two metas belong to two different
+ * documents with independent theme systems. */
+function syncThemeColorMeta(): void {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  if (!bg) return;
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) {
+    const head = document.head;
+    if (!head) return;
+    meta = document.createElement("meta");
+    meta.setAttribute("name", "theme-color");
+    head.appendChild(meta);
+  }
+  if (meta.getAttribute("content") !== bg) meta.setAttribute("content", bg);
+}
+
 /** Apply the current theme to this document (idempotent). Removes ALL
  * `theme-*` classes first so a stray pre-paint class (see index.html — the
- * inline script applies the stored id unvalidated) cannot linger. */
+ * inline script applies the stored id unvalidated) cannot linger. Also keeps
+ * the theme-color meta in step (every apply route funnels through here). */
 export function applyHostTheme(): void {
   const el = document.documentElement;
   for (const cls of Array.from(el.classList)) {
@@ -80,6 +115,8 @@ export function applyHostTheme(): void {
     if (def.id !== "dark") el.classList.add("theme-" + def.id);
     if (def.light) el.classList.add("host-theme-light");
   }
+  // LAST: it reads the computed `--bg`, so it must run after the classes above.
+  syncThemeColorMeta();
 }
 
 /** Pick + persist a theme (validated against the catalog; unknown ids no-op). */
