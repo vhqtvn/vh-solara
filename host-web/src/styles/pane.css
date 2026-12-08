@@ -6,15 +6,27 @@
  * "every pixel matters; title takes space without benefit"). Layout ops live in
  * the layout overlay (gesture-triggered; DEV-bridge-driven in e2e), not on the
  * pane. A multi-panel Dockview group keeps its NATIVE tab strip (see
- * dockviewOverrides.css) — that is the tabbed/stacked affordance.
+ * dockviewOverrides.css) — that is the tabbed/stacked affordance. The
+ * "ACTIVE · <label>" badge is shown ONLY while the layout overlay is open for
+ * a pane (no permanent headers recreated).
  *
- * FOCUS INDICATOR (strong, glanceable): a 3px accent INSET outline (GPU-cheap —
- * outline never triggers layout) + a 5px accent top edge (::before). A one-shot
- * opacity pulse on the top edge (200ms, once per activation) makes a focus
- * change glanceable; omitted under prefers-reduced-motion. The "ACTIVE · <label>"
- * badge is shown ONLY while the layout overlay is open for this pane (no
- * permanent headers recreated). NO mask-image / backdrop-filter / contain:paint
- * / large shadows (AGENTS.md Firefox/WebRender GPU gotchas).
+ * FOCUS INDICATOR (glanceable, layout-cheap): a 2px accent top edge (::before
+ * on .pane.is-active) plus a one-shot opacity pulse (200ms, once per
+ * activation) that makes a focus change glanceable; omitted under
+ * prefers-reduced-motion. WHERE the cue lives follows the workspace's pane
+ * count (store SINGLE-GRID-PANE, mirrored by DockviewHost onto
+ * `.dockview-root[data-single-grid-pane]`):
+ *   - ≥2 grid panes → the ACTIVE pane carries the top edge (per-pane cue).
+ *   - exactly 1 grid pane → the band is HIDDEN and the ACTIVE workspace tab's
+ *     accent underline (Tabstrip.module.css `.tabSingle::after`) is the cue,
+ *     so the tab↔content divider is the strip's 1px border + a tab-wide
+ *     underline instead of a full-width accent line.
+ * The former inset `outline` is gone on purpose: `.pane-body` is
+ * position:relative and painted over it (it rendered zero accent pixels on
+ * the left/right/bottom edges), so it was never a visible frame. The top edge
+ * is the only per-pane cue — by design there is no side/bottom frame. NO
+ * mask-image / backdrop-filter / contain:paint / large shadows (AGENTS.md
+ * Firefox/WebRender GPU gotchas).
  */
 
 /* SETTLE BLANK-FRAME GUARD (FLIP layoutAnimation.ts, Cause A): when the
@@ -43,21 +55,7 @@
   position: relative;
 }
 
-/* Focus indicator: 3px accent INSET outline (never triggers layout — outline
- * overlays without reserving space, unlike border). GPU-cheap. */
-.pane.is-active {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
-}
-/* Tray/maximized tint the outline color so a glance distinguishes the state. */
-.pane.is-tray.is-active {
-  outline-color: var(--warn);
-}
-.pane.is-maximized.is-active {
-  outline-color: var(--good);
-}
-
-/* 5px accent top edge (the strong top-of-pane signal). A pseudo-element so it
+/* 2px accent top edge (the strong top-of-pane signal). A pseudo-element so it
  * never affects layout. pointer-events:none so it never blocks the iframe. */
 .pane.is-active::before {
   content: "";
@@ -65,10 +63,22 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 5px;
+  height: 2px;
   background: var(--accent);
   z-index: 2;
   pointer-events: none;
+}
+
+/* Single-grid-pane workspace (exactly one pane visible in the grid; trayed
+ * panes do not count, a tabbed group counts as one): NO per-pane band — the
+ * active workspace tab's underline is the cue. Deliberately NOT scoped to the
+ * pane's location: an ACTIVE TRAYED/floating pane in such a workspace has no
+ * band either — the floating window's own chrome is its cue, and the tab
+ * underline stays. `display:none` also removes the pulse target (no ::before
+ * box to animate). Deliberately more specific than the pulse and
+ * reduced-motion rules below. */
+.dockview-root[data-single-grid-pane="1"] .pane.is-active::before {
+  display: none;
 }
 
 /* One-shot opacity pulse on the top edge when a pane becomes active. Finite

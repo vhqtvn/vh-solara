@@ -63,7 +63,7 @@ test.describe("i3 host-shell Phase 1", () => {
       await expect(panes.nth(i).locator("iframe.pane-iframe")).toHaveCount(1);
     }
 
-    // Focus border: focusing a pane adds the .is-active class (outline).
+    // Focus indicator: focusing a pane adds the .is-active class (accent top band).
     const ids = await H.panes(page);
     await H.focusPane(page, ids[0]);
     await expect.poll(async () => H.focused(page)).toBe(ids[0]);
@@ -77,8 +77,10 @@ test.describe("i3 host-shell Phase 1", () => {
   // The statusbar layout control cluster (split/tabbed/stacked/zoom/close) was
   // REMOVED with the statusbar. Its HostOps surface (setLayoutMode / split /
   // toggleZoom) remains and is exercised below + via the layout overlay. There
-  // is no statusbar focus line anymore; the per-pane 3px outline + the overlay's
-  // "Layout: <label>" identity carry the focused-pane signal now.
+  // is no statusbar focus line anymore; the per-pane 2px accent top band (or,
+  // in a single-grid-pane workspace, the active workspace tab's underline — see
+  // tab-underline.spec.ts) + the overlay's "Layout: <label>" identity carry the
+  // focused-pane signal now.
 
   // ---- Item 5: i3 layout modes (split-h / split-v / tabbed / stacked) --------
   test("layout modes: split-h/split-v geometry + tabbed/stacked native strip; survival across mode change", async ({ page }) => {

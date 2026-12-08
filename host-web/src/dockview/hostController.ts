@@ -66,6 +66,7 @@ import {
   setFocused,
   setMaximized,
   setPanesVm,
+  setSingleGridPane,
   setTray,
   statusFor,
   survivalFor,
@@ -1052,6 +1053,11 @@ export class HostController implements HostOps {
       });
     }
     setPanesVm(this.workspaceId, vms);
+    // Panel set changed → the single-grid-pane cue may flip (add/remove/move
+    // are the panel-count events). Published here AND in pushHeaderStates so
+    // every layout path (event-driven or afterMutation) converges on the same
+    // value; the store setter is identity-preserving, so repeats are free.
+    setSingleGridPane(this.workspaceId, this.gridPaneCount() === 1);
   }
 
   private syncTray(): void {
@@ -1071,6 +1077,11 @@ export class HostController implements HostOps {
 
   private pushHeaderStates(): void {
     const gridCount = this.gridPaneCount();
+    // Focus-cue placement for this workspace: exactly one grid pane ⇒ the
+    // active workspace tab carries the accent underline and the pane-level
+    // top band is hidden (store comment: SINGLE-GRID-PANE). Per-workspace
+    // keyed, so a hidden workspace's tab keeps the right cue.
+    setSingleGridPane(this.workspaceId, gridCount === 1);
     const maximized = this.api.hasMaximizedGroup();
     for (const [id, r] of this.renderers) {
       const panel = this.api.getPanel(id);

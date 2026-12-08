@@ -110,9 +110,11 @@ export class IframeRenderer implements IContentRenderer {
 
   private buildDom(): void {
     this.element.innerHTML = "";
-    // Chromeless: body + a hidden overlay-source badge. The focus border is
-    // drawn by the `.is-active` class on `.pane` (see pane.css) — a 3px accent
-    // outline + a 5px top edge, no permanent header. The `.pane-badge`
+    // Chromeless: body + a hidden overlay-source badge. The focus indicator is
+    // drawn by the `.is-active` class on `.pane` (see pane.css) — a 2px accent
+    // top edge, hidden in a single-grid-pane workspace where the active
+    // workspace tab's underline is the cue instead; no permanent header. The
+    // `.pane-badge`
     // ("ACTIVE · <label>") is shown ONLY while the layout overlay is open for
     // THIS pane (the LayoutOverlay component toggles `.is-overlay-source` on
     // the matching `.pane` element imperatively); it is not a recreated header.
@@ -225,8 +227,8 @@ export class IframeRenderer implements IContentRenderer {
   }
 
   /** Push tray/zoom affordance state. With no header buttons, this only toggles
-   *  the `.is-tray` / `.is-maximized` classes on the pane root (kept so the
-   *  focus border can tint a trayed/maximized pane if desired). */
+   *  the `.is-tray` / `.is-maximized` classes on the pane root (state hooks
+   *  only — no CSS consumer after the outline tints were removed). */
   setHeaderState(s: PaneHeaderState): void {
     this.element.classList.toggle("is-tray", s.inTray);
     this.element.classList.toggle("is-maximized", s.maximized);

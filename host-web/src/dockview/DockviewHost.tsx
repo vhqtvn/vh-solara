@@ -17,6 +17,7 @@ import type { HostOps } from "./types";
 import {
   activeWorkspaceId,
   clearDisplayFor,
+  isSingleGridPaneFor,
   registerWorkspaceApi,
   registerWorkspaceOps,
   registerWorkspaceSync,
@@ -246,7 +247,12 @@ export function DockviewHost(props: { workspaceId: string }) {
   });
 
   return (
-    <div class="dockview-root" ref={container}>
+    // data-single-grid-pane mirrors this workspace's focus-cue state onto the
+    // Dockview root for pane.css: "1" (exactly one grid pane) hides the
+    // pane-level accent top band — the active workspace tab's underline is the
+    // cue instead. Reactive on the per-workspace store record, so a hidden
+    // workspace keeps its own value and a switch needs no re-layout.
+    <div class="dockview-root" ref={container} data-single-grid-pane={isSingleGridPaneFor(props.workspaceId) ? "1" : "0"}>
       {/* Dockview mounts its DOM here. Each pane's custom header + iframe are
           rendered by IframeRenderer inside the always-render overlay. */}
     </div>

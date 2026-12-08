@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, 
 import {
   activeWorkspaceId,
   closeWorkspace,
+  isSingleGridPaneFor,
   needsYouCount,
   needsYouCountFor,
   renameWorkspace,
@@ -724,6 +725,12 @@ function WorkspaceTab(props: {
   beginDrag: (e: PointerEvent, originX: number) => void;
 }) {
   const active = () => activeWorkspaceId() === props.ws.id;
+  // Focus cue for a SINGLE-GRID-PANE workspace: that workspace hides its
+  // pane-level accent band (pane.css, same store signal) and this tab carries
+  // a 2px accent underline instead — "this tab owns the content below". Only
+  // on the ACTIVE tab; a multi-pane workspace keeps the per-pane band and
+  // gets no underline (the two cues together read as a double signal).
+  const single = () => active() && isSingleGridPaneFor(props.ws.id);
   // Last-workspace guard: Close + Close others render aria-disabled no-ops in
   // the menu (the store's closeWorkspace refuses to empty the shell anyway).
   const isLast = () => workspaces().length <= 1;
@@ -955,6 +962,7 @@ function WorkspaceTab(props: {
       classList={{
         [s.tab]: true,
         [s.tabActive]: active(),
+        [s.tabSingle]: single(),
         [s.tabDragging]: props.preview().dragging,
       }}
       data-testid="ws-tab"

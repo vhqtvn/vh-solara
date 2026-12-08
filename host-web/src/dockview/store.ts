@@ -363,6 +363,14 @@ export function closeWorkspace(id: string): boolean {
       if (li >= 0) layers.splice(li, 1);
     }),
   );
+  // Drop the closed workspace's single-grid-pane entry (per-ws keyed, so it
+  // would otherwise linger for the lifetime of the shell).
+  setSingleGridPaneByWs((prev) => {
+    if (!(id in prev)) return prev;
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
   // If we closed the active workspace, activate a remaining one (its host's
   // onCleanup + the active-switch sync handle display teardown). The destroyed
   // workspace's host unmounts via the <For> store change → onCleanup disposes.
@@ -492,6 +500,22 @@ const [needsYouByWs, setNeedsYouByWs] = createSignal<Record<string, number>>({})
 // every pair is (0|0). statusByPane is the ONLY data source (server-reported
 // SPA aggregates) — the host never derives or persists these numbers itself.
 const [pairsByWs, setPairsByWs] = createSignal<Record<string, { running: number; unread: number }[]>>({});
+// SINGLE-GRID-PANE (per-workspace, ALL workspaces): true when exactly ONE pane
+// is visible in the workspace's grid — trayed/floating panes do not count and
+// a tabbed/stacked group counts as one. The controller publishes
+// `gridPaneCount() === 1` (HostController.pushHeaderStates + syncPanes), so
+// this follows the same semantic the collapse guard already uses. It places
+// the focus cue: a single-pane workspace hides the pane-level accent top band
+// and underlines its ACTIVE workspace tab instead (Tabstrip reads
+// isSingleGridPaneFor(wsId); DockviewHost mirrors each workspace's own value
+// onto `.dockview-root[data-single-grid-pane]` for pane.css). The hide rule is
+// deliberately NOT scoped to the pane's location: in a single-grid-pane
+// workspace an ACTIVE TRAYED/floating pane has no band either — the floating
+// window's own chrome is its cue, and the tab underline stays. Keyed per
+// workspace and NOT active-guarded — a hidden workspace keeps its own state,
+// so switching tabs needs no re-layout and cannot flicker. Absent ⇒ false
+// (multi-pane or empty).
+const [singleGridPaneByWs, setSingleGridPaneByWs] = createSignal<Record<string, boolean>>({});
 // Layout overlay: the source pane id (in the ACTIVE workspace) whose bounds the
 // overlay is anchored to, or null when closed. Set by routeMessage on a valid
 // host-gesture (source-bound) and by HostOps.openLayoutOverlay (the DEV test
@@ -993,6 +1017,24 @@ export function setMaximized(wsId: string, v: boolean): void {
   setIsMaximized(v);
 }
 
+/** Is `wsId` a single-grid-pane workspace (exactly one pane visible in its
+ *  grid)? Reactive: tracks the per-workspace record. False when unknown. */
+export function isSingleGridPaneFor(wsId: string): boolean {
+  return singleGridPaneByWs()[wsId] ?? false;
+}
+
+/** Publish a workspace's single-grid-pane state (controller writer; the value
+ *  is `gridPaneCount() === 1`). Unlike the display mutators above this is NOT
+ *  active-guarded: every workspace keeps its own entry so a hidden workspace's
+ *  tab still renders the right cue. Identity-preserving — an unchanged value
+ *  keeps the same Record object, so nothing downstream re-renders. */
+export function setSingleGridPane(wsId: string, v: boolean): void {
+  setSingleGridPaneByWs((prev) => {
+    if ((prev[wsId] ?? false) === v) return prev;
+    return { ...prev, [wsId]: v };
+  });
+}
+
 // ---- layout overlay state (active-workspace-scoped) ------------------------
 // The overlay source pane lives in the ACTIVE workspace. openOverlayFor is
 // workspace-guarded (no-op when wsId is not active) so a stale/​background call
@@ -1271,8 +1313,8 @@ export function routeMessage(
       // forwarded this because a tap inside its iframe does not bubble to the
       // host (so Dockview's native onDidActivePanelChange never fired). Call
       // focusPane(sourcePaneId) → setActive() → onDidActivePanelChange → the
-      // focus indicator (is-active + 3px outline + 5px top edge) moves to this
-      // pane.
+      // focus indicator (is-active + the 2px accent top band, or the active-tab
+      // underline in a single-grid-pane workspace) moves to this pane.
       //
       // ANCHORED-POPOVER DISMISSAL (the cross-boundary outside-click): a tap
       // inside a pane never reaches this document's pointerdown (cross-origin

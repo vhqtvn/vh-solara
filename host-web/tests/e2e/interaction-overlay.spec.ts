@@ -4,16 +4,18 @@ import * as path from "node:path";
 import * as H from "./util";
 
 /** Read the focus-indicator OUTCOME for a pane: the .is-active class presence +
- *  the computed 3px outline + the 5px ::before top edge. This is the observable
- *  signal (not just the class mechanism) the operator sees move when activation
- *  changes. Runs in the browser via locator.evaluate. */
+ *  the computed ::before accent top band (display + height). This is the
+ *  observable signal (not just the class mechanism) the operator sees move when
+ *  activation changes. The band is VISIBLE in a multi-pane workspace; a
+ *  single-grid-pane workspace hides it and underlines the active workspace tab
+ *  instead (see tab-underline.spec.ts). Runs in the browser via locator.evaluate. */
 async function focusIndicatorStyle(
   page: Page,
   paneId: string,
-): Promise<{ isActive: boolean; outline: string; beforeHeight: string }> {
+): Promise<{ isActive: boolean; bandDisplay: string; beforeHeight: string }> {
   return page.locator(`.pane[data-pane-id="${paneId}"]`).evaluate((el) => ({
     isActive: el.classList.contains("is-active"),
-    outline: window.getComputedStyle(el).outlineWidth,
+    bandDisplay: window.getComputedStyle(el, "::before").display,
     beforeHeight: window.getComputedStyle(el, "::before").height,
   }));
 }
@@ -307,13 +309,14 @@ test.describe("layout overlay interaction model", () => {
     });
     expect(pulseInfo.hasPulseClass, "pulse class toggled").toBe(true);
     expect(pulseInfo.animName, "no animation under reduced-motion").toBe("none");
-    // The solid indicator (3px outline + 5px top edge) is still present.
-    const outline = await page.locator(`.pane[data-pane-id="${source}"]`).evaluate((el) => ({
-      outline: window.getComputedStyle(el).outlineWidth,
+    // The solid indicator (the 2px accent top band — shown here because this is
+    // a multi-pane workspace) is still present.
+    const band = await page.locator(`.pane[data-pane-id="${source}"]`).evaluate((el) => ({
+      bandDisplay: window.getComputedStyle(el, "::before").display,
       beforeHeight: window.getComputedStyle(el, "::before").height,
     }));
-    expect(outline.outline, "3px outline kept").toBe("3px");
-    expect(outline.beforeHeight, "5px top edge kept").toBe("5px");
+    expect(band.bandDisplay, "top band shown (multi-pane workspace)").toBe("block");
+    expect(band.beforeHeight, "2px top edge kept").toBe("2px");
   });
 
   // ---- (4) split-target fix (non-first-pane setLayoutMode anchors on source) -
@@ -430,8 +433,8 @@ test.describe("layout overlay interaction model", () => {
     const targetAfter = await focusIndicatorStyle(page, target);
     const staleAfter = await focusIndicatorStyle(page, stale);
     expect(targetAfter.isActive, "target is-active after").toBe(true);
-    expect(targetAfter.outline, "target has 3px outline after").toBe("3px");
-    expect(targetAfter.beforeHeight, "target has 5px top edge after").toBe("5px");
+    expect(targetAfter.bandDisplay, "target shows its accent top band after").toBe("block");
+    expect(targetAfter.beforeHeight, "target has 2px top edge after").toBe("2px");
     expect(staleAfter.isActive, "stale lost is-active after").toBe(false);
     // Exactly one pane is active.
     await expect.poll(async () => page.locator(".pane.is-active").count()).toBe(1);
