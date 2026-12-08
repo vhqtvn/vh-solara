@@ -346,7 +346,12 @@ function servedSessionIds(request: APIRequestContext, dir: string): Promise<Set<
 
 // Own context per cell, exactly as the probe: chromium's isMobile honours the
 // viewport meta (the uiScale path), so touch cells carry it.
-async function boot(browser: Browser, cell: Pick<Cell, "width" | "ctx" | "prefs">, opts: { seed?: string; dir?: string } = {}) {
+//
+// `defaultProject` opens the fixture's DEFAULT project (no `dir=`): the
+// repo-declared managed project tools/fixtureserver seeds under VH_STATE_DIR
+// and makes its cwd (managed.spec.ts takes the same route). It carries none of
+// the demo sessions, so no seed is set.
+async function boot(browser: Browser, cell: Pick<Cell, "width" | "ctx" | "prefs">, opts: { seed?: string; dir?: string; defaultProject?: boolean } = {}) {
   const contextOpts: BrowserContextOptions = {
     baseURL: BASE_URL,
     viewport: { width: cell.width, height: cell.ctx === "touch" ? 844 : 800 },
@@ -358,8 +363,8 @@ async function boot(browser: Browser, cell: Pick<Cell, "width" | "ctx" | "prefs"
   const page = await context.newPage();
   const query = new URLSearchParams();
   if (opts.seed) query.set("session", opts.seed);
-  query.set("dir", opts.dir ?? demoDir);
-  await page.goto(`/?${query.toString()}`, { waitUntil: "load" });
+  if (!opts.defaultProject) query.set("dir", opts.dir ?? demoDir);
+  await page.goto(query.toString() ? `/?${query.toString()}` : "/", { waitUntil: "load" });
   await page.waitForSelector("header.main-head[data-head-tier]", { timeout: 20_000 });
   await page.waitForSelector("header.main-head .seg[aria-hidden='true'], header.main-head button.vh-select-btn", {
     state: "attached",
@@ -381,6 +386,48 @@ async function actOn(page: Page, touch: boolean, target: Locator) {
   const box = await target.boundingBox();
   if (!box) throw new Error(`no box for ${target.toString()}`);
   await act(page, touch, box.x + box.width / 2, box.y + box.height / 2);
+}
+
+// Inside the viewport on BOTH axes — the phone sense of "on screen": a surface
+// hanging below the fold is not on screen either.
+async function insideViewport(page: Page, target: Locator, what: string) {
+  const vp = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const box = await target.boundingBox();
+  expect(box, `${what} has a box`).not.toBeNull();
+  expect(box!.x, `${what}: left edge`).toBeGreaterThanOrEqual(-TOL);
+  expect(box!.y, `${what}: top edge`).toBeGreaterThanOrEqual(-TOL);
+  expect(box!.x + box!.width, `${what}: right edge`).toBeLessThanOrEqual(vp.w + TOL);
+  expect(box!.y + box!.height, `${what}: bottom edge`).toBeLessThanOrEqual(vp.h + TOL);
+}
+
+// The enabled buttons of a surface whose centre is covered by something else.
+async function coveredButtons(page: Page, surface: string): Promise<string[]> {
+  return page.evaluate((sel) => {
+    const root = document.querySelector(sel);
+    return Array.from(root?.querySelectorAll<HTMLButtonElement>("button") ?? [])
+      .filter((b) => !b.disabled && b.getBoundingClientRect().width > 0)
+      .map((b) => {
+        const r = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { label: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "", uncovered: hit === b || b.contains(hit) };
+      })
+      .filter((b) => !b.uncovered)
+      .map((b) => b.label);
+  }, surface);
+}
+
+// The back-stack token on the current history entry ("tag#seq"), or null —
+// the ghost check of back-navigation.spec.ts (history.length does not shrink
+// on back, so it is no evidence either way).
+const backToken = (page: Page) =>
+  page.evaluate(() => (history.state as Record<string, unknown> | null)?.vhBack ?? null);
+
+// A real tap on the overflow trigger, then a real tap on one of its items.
+async function tapOverflowItem(page: Page, name: string | RegExp) {
+  await actOn(page, true, page.locator('header.main-head button[aria-label^="Header actions"]'));
+  const dialog = page.getByRole("dialog", { name: "Header actions" });
+  await expect(dialog).toBeVisible();
+  await actOn(page, true, dialog.getByRole("button", { name, exact: typeof name === "string" }));
 }
 
 // (e) Select the "Changes" view through the real pointer model, by whichever
@@ -711,6 +758,134 @@ test.describe("main-head budget", () => {
       } finally {
         await docked.context.close();
       }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("main-head budget: Header actions → Server administration opens the admin menu (390 touch)", async ({ browser }) => {
+    const cell = cellById("demo-390-touch");
+    const { context, page } = await boot(browser, cell, { seed: cell.seed });
+    const trigger = page.locator('header.main-head button[aria-label^="Header actions"]');
+    const overflow = page.getByRole("dialog", { name: "Header actions" });
+    const admin = page.getByRole("dialog", { name: "Server admin" });
+    const adminSel = 'header.main-head [role="dialog"][aria-label="Server admin"]';
+    try {
+      const url = page.url();
+      // A real tap on the trigger, a real tap on the item: the admin menu is
+      // open and wholly on screen, and the overflow is gone
+      // (close-before-callback).
+      await tapOverflowItem(page, "Server administration");
+      await expect(admin).toBeVisible();
+      await expect(overflow).toHaveCount(0);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await insideViewport(page, admin, "Server admin menu");
+      expect(await coveredButtons(page, adminSel), "admin buttons whose centre is covered").toEqual([]);
+
+      // Actionable: "Reset local storage" swaps into its inline confirm —
+      // client-side state only, nothing is sent or reset — and Cancel brings
+      // the button back. No other admin entry is tapped: every one of them
+      // acts on the server (rebuild, restart, reload) or opens a further
+      // dialog.
+      await actOn(page, true, admin.getByRole("button", { name: "Reset local storage", exact: true }));
+      const confirm = admin.locator(".admin-confirm");
+      await expect(confirm).toBeVisible();
+      await insideViewport(page, confirm, "the reset confirm");
+      await actOn(page, true, confirm.getByRole("button", { name: "Cancel", exact: true }));
+      await expect(confirm).toHaveCount(0);
+      await expect(admin.getByRole("button", { name: "Reset local storage", exact: true })).toBeVisible();
+
+      // Escape closes exactly the admin menu; the page is where it was.
+      await settle(page, 80); // the dismiss listener arms a timer tick after mount
+      await page.keyboard.press("Escape");
+      await expect(admin).toHaveCount(0);
+      expect(page.url(), "Escape moved the page").toBe(url);
+      await expect(trigger).toBeVisible();
+
+      // Browser back closes it too — ONE surface per gesture. The admin menu
+      // owns a real back token; the overflow's own token, released when the
+      // item was tapped, is buried underneath it as an orphan entry. One back
+      // must unwind that orphan silently, close just the admin menu, and
+      // strand no ghost (a stranded one would make the NEXT back a no-op).
+      await tapOverflowItem(page, "Server administration");
+      await expect(admin).toBeVisible();
+      await expect.poll(() => backToken(page)).toBeTruthy();
+      await page.goBack();
+      await expect(admin).toHaveCount(0);
+      await expect.poll(() => backToken(page)).toBeNull();
+      expect(page.url(), "history back left the page").toBe(url);
+      await expect(trigger).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  // The two Project-processes cells share one setup: the fixture's DEFAULT
+  // project (no `dir=`) is the repo-declared managed project
+  // tools/fixtureserver seeds UNCONDITIONALLY, so the item is in the overflow
+  // with no flag and no Go fixture change. Its trust state is shared lane
+  // state (managed.spec.ts owns the gate flow), so the item is found by
+  // prefix — "Project processes", or "Project processes — needs review" while
+  // the config awaits trust — the panel's CONTENT is not asserted, and
+  // nothing here trusts, starts, stops or restarts anything.
+  const PANEL_SEL = '[role="dialog"][aria-label="Project processes"]';
+  async function openProcesses(page: Page) {
+    const item = page.getByRole("dialog", { name: "Header actions" }).getByRole("button", { name: /^Project processes/ });
+    await actOn(page, true, page.locator('header.main-head button[aria-label^="Header actions"]'));
+    await expect(item, "the fixture did not serve a managed project at /").toHaveCount(1);
+    await actOn(page, true, item);
+    await expect(page.getByRole("dialog", { name: "Header actions" })).toHaveCount(0);
+    await expect(page.locator(PANEL_SEL)).toBeVisible();
+    await insideViewport(page, page.locator(PANEL_SEL), "Project processes panel");
+    expect(await coveredButtons(page, PANEL_SEL), "panel buttons whose centre is covered").toEqual([]);
+  }
+
+  test("main-head budget: Header actions → Project processes opens the panel (390 touch)", async ({ browser }) => {
+    const { context, page } = await boot(browser, cellById("demo-390-touch"), { defaultProject: true });
+    const trigger = page.locator('header.main-head button[aria-label^="Header actions"]');
+    try {
+      const url = page.url();
+      await openProcesses(page);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      // Below 721 CSS px the panel is its pre-existing mobile posture: a
+      // centered modal with no Escape route of its own (ManagedPanel's
+      // !isDesktop() fallback — the overlay, "Not now" and browser back close
+      // it), so the dismissal route asserted here is the back gesture: ONE
+      // surface, no ghost.
+      await expect.poll(() => backToken(page)).toBeTruthy();
+      await page.goBack();
+      await expect(page.locator(PANEL_SEL)).toHaveCount(0);
+      await expect.poll(() => backToken(page)).toBeNull();
+      expect(page.url(), "history back left the page").toBe(url);
+      await expect(trigger).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("main-head budget: Header actions → Project processes opens the dropdown (760 touch)", async ({ browser }) => {
+    // 721–800 CSS px: the compact header AND isDesktop(), so the panel is the
+    // header-anchored dropdown — the posture that does answer Escape.
+    const { context, page } = await boot(browser, { width: 760, ctx: "touch", prefs: BASE_PREFS }, { defaultProject: true });
+    const trigger = page.locator('header.main-head button[aria-label^="Header actions"]');
+    try {
+      const url = page.url();
+      await openProcesses(page);
+      await expect(page.locator("header.main-head .admin-menu.managed-panel")).toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+      await settle(page, 80); // the dismiss listener arms a timer tick after mount
+      await page.keyboard.press("Escape");
+      await expect(page.locator(PANEL_SEL)).toHaveCount(0);
+      expect(page.url(), "Escape moved the page").toBe(url);
+
+      await openProcesses(page);
+      await expect.poll(() => backToken(page)).toBeTruthy();
+      await page.goBack();
+      await expect(page.locator(PANEL_SEL)).toHaveCount(0);
+      await expect.poll(() => backToken(page)).toBeNull();
+      expect(page.url(), "history back left the page").toBe(url);
+      await expect(trigger).toBeVisible();
     } finally {
       await context.close();
     }

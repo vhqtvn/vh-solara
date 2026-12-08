@@ -3,8 +3,10 @@
 // (web/src/components/HeaderActions.tsx): item set, one-callback-per-item with
 // close-before-callback, the captured-path lifecycle across every dismissal
 // route (pointer, keyboard, item, outside click, Escape, browser back),
-// attention dot + accessible name, aria-expanded, and the headactions# back
-// token (the wiring pattern of backnavPopovers.test.tsx:88).
+// attention dot + accessible name, aria-expanded, the headactions# back
+// token (the wiring pattern of backnavPopovers.test.tsx:88), and the
+// closed-menu no-op of the dismiss path (an Escape with the menu closed does
+// nothing at all — no focus steal, no back traffic).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
@@ -277,6 +279,47 @@ describe("HeaderActions — focus and back stack", () => {
     t.item("Settings")!.focus();
     expect(document.activeElement).toBe(t.item("Settings"));
 
+    fireEvent.keyDown(document, { key: "Escape" });
+    await t.closed();
+    expect(document.activeElement).toBe(t.trigger());
+  });
+
+  it("Escape with the menu closed is a no-op: focus stays where it was, and the back stack is untouched", async () => {
+    const t = setup();
+    await t.armed();
+    // Focus is elsewhere on the page (the composer, a field) when the key is
+    // pressed: a textarea OUTSIDE the menu's root but inside the render
+    // container, so cleanup() removes it with the component.
+    const elsewhere = document.createElement("textarea");
+    t.container.appendChild(elsewhere);
+    elsewhere.focus();
+    expect(document.activeElement).toBe(elsewhere);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Independent contracts — soft, so ONE run on a violating component
+    // reports every one of them instead of stopping at the first.
+    //
+    // "The close callback did not run" is deliberately NOT asserted through a
+    // spy: the component's `close` is module-private, and on an already-closed
+    // menu it is `setOpen(false)` on a `false` signal — a pure no-op with no
+    // observable effect. A spy at any module boundary (the back-stack binder,
+    // the dismiss directive) would count the CALLER's invocation, never the
+    // component's, and so could not fail. The clauses below are what a
+    // closed-menu Escape can actually be caught doing: moving focus, or
+    // touching the back stack.
+    expect.soft(document.activeElement, "the closed-menu Escape callback ran — focus jumped to the trigger").toBe(elsewhere);
+    expect.soft(backStackDepth(), "a back-stack surface appeared").toBe(0);
+    expect.soft(tokenOf(window.history.state), "a back token was pushed").toBeNull();
+    expect.soft(backSpy, "history.back() was called").not.toHaveBeenCalled();
+    expect(t.dialog()).toBeNull();
+    expect(t.trigger()!.getAttribute("aria-expanded")).toBe("false");
+
+    // Control — that document listener IS armed: with the menu open the same
+    // key closes it and refocuses the trigger. (A no-op that passed only
+    // because the key never reached the component would fail here.)
+    t.open();
+    await t.opened();
     fireEvent.keyDown(document, { key: "Escape" });
     await t.closed();
     expect(document.activeElement).toBe(t.trigger());

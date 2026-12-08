@@ -93,8 +93,16 @@ export default function HeaderActions(props: {
     <div
       class={styles.root}
       use:dismiss={{
-        onClose: close,
+        // Both routes are no-ops while the menu is closed. The root stays
+        // mounted whether the menu is open or not, so these document
+        // listeners live for its whole lifetime: an Escape pressed elsewhere
+        // in the app (the composer, another dialog's field) must neither call
+        // close nor pull focus onto the trigger.
+        onClose: () => {
+          if (open()) close();
+        },
         onEscape: () => {
+          if (!open()) return;
           close();
           triggerEl?.focus();
         },

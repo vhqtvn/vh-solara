@@ -149,19 +149,23 @@ Follow them when carving a region out of the legacy shards into a module.
 <= 800 CSS px `App.tsx` publishes `data-head-tier="compact"` on
 `header.main-head`, at >= 801 `"full"`, both from ONE signal (`layout.ts`
 `compactHead`, `matchMedia("(max-width: 800px)")`). Tier-only CSS lives in the
-owning component's module — `App.module.css` for the header row,
-`TabBar.module.css` for its tabs, `HeaderUsage.module.css` for the pill — and
-every such rule is keyed on that attribute
+owning component's module — `App.module.css` for the header row and
+`TabBar.module.css` for its tabs, keyed on that attribute
 (`header.head[data-head-tier="compact"] …`,
-`:global(.main-head[data-head-tier="compact"]) …`), never on a media query: a
+`:global(.main-head[data-head-tier="compact"]) …`);
+`HeaderUsage.module.css` for the pill is keyed on the pill root's own
+`data-compact` (set by `HeaderUsage.tsx` from its `compact` prop — App passes
+it the same `compactHead()` signal). None of them is keyed on a media query: a
 second `(max-width: …)` query would be a second source of truth for the same
-breakpoint, while the attribute changes in the SAME render as the DOM the CSS
-sizes (the compact tier unmounts buttons, so the CSS must agree which controls
+breakpoint, while the key changes in the SAME render as the DOM the CSS sizes
+(the compact tier unmounts buttons, so the CSS must agree which controls
 exist). The `.icon-btn` / `.settings-wrap` / `.status-pop` rules are
 descendants of the keyed header on purpose (they size the row's own controls
 and park the popover anchors below it), so a header-hosted dialog must not
-carry the shared `.icon-btn` primitive — `main-head-budget.spec.ts` asserts
-that, and pins the full tier against `main-head-1280.baseline.json`.
+carry the shared `.icon-btn` primitive. `main-head-budget.spec.ts` asserts
+that for the two dialogs it opens — Header actions and Servers; other
+header-hosted surfaces carry no such assertion — and pins the full tier
+against `main-head-1280.baseline.json`.
 
 ## 4. How to migrate one component safely
 
