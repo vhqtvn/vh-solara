@@ -57,7 +57,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -119,7 +118,7 @@ func startMPCluster(t *testing.T) *mpCluster {
 // multiplexed tunnel crosses one shaped pipe (Phase-A1b placement).
 func startMPClusterShaped(t *testing.T, wsShaper *mpLinkConfig) *mpCluster {
 	t.Helper()
-	log.SetOutput(io.Discard) // agent/controller log verbosely; keep output clean
+	filterStdLog() // agent/controller log verbosely; drop the chatter, keep fatal/bind failures visible
 
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Cluster{WorkerID: "worker-e2e", APIToken: "e2e-token", cancel: cancel}

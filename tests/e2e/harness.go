@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"time"
 
@@ -175,7 +176,7 @@ func StartClusterWithOptions(opts ...ClusterOption) (*Cluster, error) {
 		opt(&cfg)
 	}
 
-	log.SetOutput(io.Discard) // the agent/controller log verbosely; keep test output clean
+	filterStdLog() // the agent/controller log verbosely; drop the chatter, keep fatal/bind failures visible
 
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Cluster{WorkerID: "worker-e2e", APIToken: "e2e-token", cancel: cancel, HostPattern: cfg.hostPattern}
@@ -355,6 +356,99 @@ func (c *Cluster) Do(method, path, body, bearer string, headers map[string]strin
 	b, _ := io.ReadAll(resp.Body)
 	return resp, b, nil
 }
+
+// --- standard-logger sink ---
+
+// stdLogForwardMarkers are the substrings that mark a standard-logger record
+// as worth surfacing in the test output: a fatal marker (log.Fatalf lines
+// such as the agent's duplicate-worker "Fatal: Worker ID ...", the notify
+// "FATAL — stopping ..." stop-the-loop lines, a panic-style record), a
+// bind / listen failure ("listen tcp", "address already in use"), or the
+// agent's tunnel-dial failure ("Dial failed"). Everything else is chatter
+// and is dropped — including every record whose only signal is the bare
+// word "failed". Matching is a plain case-sensitive strings.Contains over
+// the whole record.
+var stdLogForwardMarkers = [...]string{
+	"Fatal", "fatal", "FATAL", "panic",
+	"Dial failed", "address already in use", "listen tcp",
+}
+
+// testLogWriter is the harness's standard-logger sink: a record carrying a
+// forward marker goes to out as "[stdlog] <record>"; every other record is
+// dropped with no output.
+//
+// Why not io.Discard: the controller daemon's registration listener calls
+// log.Fatalf on a bind failure (pkg/server/daemon.go — "Daemon registration
+// server failed: listen tcp <addr>: bind: address already in use"), and the
+// listen-then-release port reservation in freeAddr occasionally loses its
+// port to a later ephemeral listener. log.Fatalf exits the test binary from
+// a non-test goroutine, so `go test` prints a bare "FAIL .../tests/e2e
+// <duration>" and nothing else. This sink keeps the verbose agent/controller
+// chatter out of failing runs while letting the line that explains such a
+// death reach stderr.
+//
+// Classification is by CONTENT only — the standard logger carries no level.
+// WARN lines follow the same rule as every other line, so a warning whose
+// only signal is the word "failed" is dropped like any other record:
+// "Warning: failed to compile host-pattern regex" and the notify-store
+// "... — repaired to 0600" warning both go. The vhlog journal ("stream
+// open" / "stream baseline" / "stream close") and the "notify: local FCM
+// fenced" line never reach this sink — vhlog writes to stderr directly, so
+// they show in a failing run regardless.
+//
+// Forwarding is targeted, not conservative. Bare "failed" is deliberately
+// NOT a marker. What it caught in a healthy run was teardown noise:
+// Cluster.Close leaves each cluster's controller/agent goroutines running
+// until the process exits, and those orphans keep logging "notify ingest:
+// source ... fetch failed" and "lastAgent ... tail fetch failed" against
+// their closed endpoints — in a failing run that buries the lines that
+// matter. The cost is deliberate: a bare-"failed" record that is not
+// teardown noise (the host-pattern regex warning above, a notify "...
+// persist failed" line) is dropped along with the rest, and so is the
+// "[AgentRawProxy] HealthCheck failed" exit of an agent whose worker a
+// test shut down. "Dial failed" is the one retry line kept: it is the
+// agent's own report that it cannot reach the controller's tunnel endpoint
+// (pkg/agent/daemon.go — "Dial failed: <why> (sleeping <backoff>)"). The
+// orphans emit it too, but it is what a worker that never connects looks
+// like. Nothing here orders the output: an orphan's "Dial failed" line may
+// land before or after the bind-failure line.
+//
+// The standard logger calls Write under its own mutex. Every call reports
+// the whole record as consumed (a short write reads as a failed log call),
+// including dropped records.
+type testLogWriter struct{ out io.Writer }
+
+// Write implements io.Writer.
+func (w testLogWriter) Write(p []byte) (int, error) {
+	if !forwardStdLog(string(p)) {
+		return len(p), nil
+	}
+	line := "[stdlog] " + string(p)
+	if !strings.HasSuffix(line, "\n") {
+		line += "\n"
+	}
+	if _, err := io.WriteString(w.out, line); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// forwardStdLog reports whether the standard-logger record rec carries a
+// forward marker.
+func forwardStdLog(rec string) bool {
+	for _, m := range stdLogForwardMarkers {
+		if strings.Contains(rec, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// filterStdLog installs testLogWriter on os.Stderr as the standard logger's
+// output, process-wide for the rest of the test binary's life (the harness's
+// historical io.Discard posture, minus the swallowed fatal lines). Every
+// site that boots a cluster calls this instead of log.SetOutput(io.Discard).
+func filterStdLog() { log.SetOutput(testLogWriter{out: os.Stderr}) }
 
 // --- helpers ---
 
