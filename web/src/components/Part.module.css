@@ -42,6 +42,36 @@
    accent color alone signals "live". */
 .reasoning-time:global(.live) { color: var(--accent); }
 
+/* Thinking block boundary — the header is the block's CAP. While the block is
+   OPEN ONLY, a 1px rule is painted in the header's own bottom pixel row, from
+   x=20 to the header's right edge: x=20 is the header's inline start (the
+   padding rule below — the icon's left edge) and the left edge of the bordered
+   body under it (.reasoning-body keeps its 20px inline start —
+   styles/legacy/40-chat-stream.css), so the rule lands exactly on the body's
+   dashed sides and the header visibly joins the body. The label column is
+   untouched (ARG-16): only the header's bottom pixel row gains a paint.
+   A COLLAPSED block paints nothing — its header box is the pre-change one.
+   An absolutely positioned ::after rather than border-bottom / padding / an
+   inset box-shadow: it takes NO flow space, so the header's height is
+   identical open and collapsed (a real border would add 1px and jog the
+   disclosure 1px at every toggle, on top of the 0fr→1fr track animation
+   below it), and unlike an inset shadow it starts at x=20 instead of hugging
+   the header's rounded corners. position: relative in the OPEN state, on THIS
+   header only: the compound selector matches the Thinking head alone, so the
+   shared :global(.tool-head) rule and every tool row are untouched. Static
+   paint, no transition — the GPU-hot chat-scroll surface gets nothing that
+   animates (no mask-image / backdrop-filter / contain either). */
+.reasoning:global(.open) > :global(.tool-head.reasoning-head) { position: relative; }
+.reasoning:global(.open) > :global(.tool-head.reasoning-head)::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--border);
+}
+
 /* LSP diagnostics surfaced on an edit/write tool result. */
 .tool-diags {
   display: flex; flex-direction: column; gap: 2px;

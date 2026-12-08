@@ -343,8 +343,32 @@
 /* .reasoning and .reasoning-time moved to Part.module.css (scoped).
    .reasoning-body stays global here: it is the bounded GPU-hot scroll surface
    for the thinking transcript (deferred from the CSS-module migration — see
-   AGENTS.md GPU-perf bans; it travels with the ChatView slice). */
-.reasoning-body { margin: 2px 0 6px 20px; max-height: 320px; overflow-y: auto; }
+   AGENTS.md GPU-perf bans; it travels with the ChatView slice).
+   Thinking block boundary — styled PER SIDE, not one box:
+     top     — no border here: the header is the cap. Its rule lives with the
+               header (Part.module.css, `.reasoning.open > .tool-head
+               .reasoning-head::after`) and shows only while the block is open,
+               so this body starts flush under it (margin-top 0 — was 2px — or
+               the dashed sides would begin 2px below the rule).
+     sides   — 1px dashed var(--border): a lighter treatment than the tool
+               rows' solid boxes, so the thinking reads as an aside.
+     bottom  — 1px solid var(--border).
+   The 20px inline start is kept: the dashed left edge sits at x=20, where the
+   header's cap rule begins and where the header's icon starts. Square corners
+   on purpose — a dashed border on a radius paints uneven dashes and gaps, and
+   the cap must meet the sides squarely. The padding keeps text off the dashed
+   sides. Plain border + padding only: no mask-image / backdrop-filter /
+   contain / content-visibility, and no transition — this sits on the GPU-hot
+   chat-scroll surface (AGENTS.md web-perf bans). */
+.reasoning-body {
+  margin: 0 0 6px 20px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 5px 10px;
+  border-left: 1px dashed var(--border);
+  border-right: 1px dashed var(--border);
+  border-bottom: 1px solid var(--border);
+}
 
 /* Part.tsx streaming chrome — .tool / .tool-* / .activity-* / .disclosure /
    .disclosure-clip / .file-chip / .mermaid-* — moved to Part.module.css
