@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { demoDir, projectUrl, resetLabels } from "./util";
+import { demoDir, headerAction, projectUrl, resetLabels } from "./util";
 
 // E-ink UX Slice 3 — discrete paging for the remaining owned scroll surfaces
 // (the slice's centerpiece spec). Under einkProfile ON (default OFF), every
@@ -328,12 +328,12 @@ test("e-ink OFF: surface paging bars are absent on every owned surface", async (
     await expect(page.locator('[role="group"][aria-label="Filter sessions by tag"]')).toBeVisible();
     // …settings dialog open (overflowing body exists)…
     await page.locator(".sidebar-close").click(); // close the slide-over
-    await page.getByRole("button", { name: "Settings" }).click();
+    await headerAction(page, "Settings");
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
     await expect(page.locator('[data-eink="surface-paging"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     // …code viewer open on the long-line diff (overflowing x surface)…
-    await page.getByRole("button", { name: "Code", exact: true }).click();
+    await headerAction(page, "Code", { exact: true });
     const code = page.frameLocator('iframe[title="Code"]');
     await code.locator('[aria-label="Filters"]').click();
     await code.locator(".code-filter-item", { hasText: "Ignored files" }).locator("input").click();
@@ -594,7 +594,7 @@ test("e-ink ON: settings body pages alone; trap, actions, and overflow gating in
   const chatScroll = page.locator(".chat-scroll");
   await chatScroll.evaluate((el: HTMLElement) => (el.scrollTop = 120)); // park mid-transcript (non-vacuity; the authoritative capture happens late, below)
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await headerAction(page, "Settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   // Appearance is the long section — its body overflows at this viewport.
@@ -802,7 +802,7 @@ test("e-ink ON: code pane pages horizontally; +/- preserved; wrap interacts; ima
   try {
     await page.setViewportSize({ width: 400, height: 620 });
     await openDemo(page);
-    await page.getByRole("button", { name: "Code", exact: true }).click();
+    await headerAction(page, "Code", { exact: true });
     const code = page.frameLocator('iframe[title="Code"]');
     // The demo project dir lives under the repo-ignored tmp/ tree, so EVERY
     // file in it is git-ignored and the code tree hides ignored entries by
@@ -1574,7 +1574,7 @@ test("e-ink ON: chat paging, surface adapters, and terminal history controls mee
   await assertTarget(reasoningBar.locator('[data-eink="surface-next"]'), "reasoning surface-next");
 
   // ---- Settings body adapter (S3) at the dialog foot. ----
-  await page.getByRole("button", { name: "Settings" }).click();
+  await headerAction(page, "Settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Appearance" }).click();
@@ -1590,7 +1590,7 @@ test("e-ink ON: chat paging, surface adapters, and terminal history controls mee
   // daemon; nothing is typed into it). ----
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
   await page.goto(`/?dir=${encodeURIComponent(repoRoot)}`);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await headerAction(page, "Terminal", { exact: true });
   await page.waitForSelector('[data-eink="term-paging"]', { timeout: 15_000 });
   for (const sel of ['[data-eink="term-prev"]', '[data-eink="term-next"]', '[data-eink="term-latest"]']) {
     await assertTarget(page.locator(sel), `terminal ${sel}`);

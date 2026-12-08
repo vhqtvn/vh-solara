@@ -1,0 +1,57 @@
+/* O5 monitor-first header — COMPACT tier (<= 800 CSS px).
+   Signal source: web/src/layout.ts `compactHead`; web/src/App.tsx publishes it
+   on header.main-head as data-head-tier="compact" | "full". The local `.head`
+   class is what keeps this module (and these :global rules) in the bundle —
+   a module with only :global selectors is tree-shaken (see
+   docs/ai/web-css-architecture.md, rule 7).
+
+   Every rule is keyed on the owner-published attribute, so it applies to this
+   header only and wins the cascade by SPECIFICITY, not bundle order:
+   (0,2,1) / (0,3,1) beat the legacy .main-head (0,1,0), the <=720px
+   `gap: 6px` rule (70-composer-diff-git.css, (0,1,0)) and the tiny height
+   tier's (0,2,0). Only the horizontal paddings are set; the vertical padding
+   and the safe-area top stay with the legacy rules.
+
+   Budget: nav-toggle 36 + Usage donut 36 + Notifications 36 + Header actions
+   36 = 144, plus four 4px gaps = 160px of fixed width, so the TabBar wrapper
+   gets `.main` - 20 - 160 and never starves below its one-tab-plus-overflow
+   minimum. (When the nav-toggle is hidden by the rail tier the wrapper gets
+   its 36px + gap back.)
+
+   No mask-image / backdrop-filter / contain / content-visibility: this is the
+   always-present header (AGENTS.md → WebRender gotchas). */
+
+header.head[data-head-tier="compact"] {
+  gap: 4px;
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  position: relative;
+}
+
+/* The title stays MOUNTED (its text is what the view switcher and the e2e
+   suite read) but takes no row space. */
+header.head[data-head-tier="compact"] :global(.main-title) { display: none; }
+
+/* Every header chrome button and the nav toggle: 36px wide, at least 44px
+   tall (touch target). Reaches the bell inside .notif and the Header actions
+   trigger inside its own root — both are the shared .icon-btn primitive. */
+header.head[data-head-tier="compact"] :global(.nav-toggle),
+header.head[data-head-tier="compact"] :global(.icon-btn) {
+  flex: 0 0 36px;
+  width: 36px;
+  min-height: 44px;
+}
+
+/* The wraps whose button is folded away (Servers trigger, Settings / Project
+   processes buttons) become out-of-flow zero-size boxes pinned at the header's
+   bottom-right content corner, so the dialogs they host keep their legacy
+   anchoring rules (top: calc(100% + Npx); right: 0) and still land on screen
+   under the header's right edge. */
+header.head[data-head-tier="compact"] :global(.settings-wrap),
+header.head[data-head-tier="compact"] :global(.status-pop) {
+  position: absolute;
+  top: 100%;
+  right: max(10px, env(safe-area-inset-right));
+  width: 0;
+  height: 0;
+}

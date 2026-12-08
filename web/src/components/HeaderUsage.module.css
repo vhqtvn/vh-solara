@@ -1,0 +1,47 @@
+/* Compact header tier of the header Usage pill (O5 monitor-first header).
+   Opted in per instance by HeaderUsage.tsx's `compact` prop (App passes the
+   same compactHead() signal it publishes as data-head-tier), so the FULL tier
+   keeps every legacy .usage* rule untouched.
+
+   Why a module and not a legacy edit: the compact rules belong to the one
+   component that renders the pill, and they win the cascade by specificity
+   ((0,3,0) over the legacy (0,1,0) rules), not by bundle order.
+
+   No mask-image / backdrop-filter / contain / content-visibility: this sits on
+   the always-present header (see AGENTS.md → WebRender gotchas). */
+
+/* The pill's containing block becomes the header (position: relative in the
+   compact tier, see App.module.css) so the popover below anchors to the header
+   edge, not to a 36px-wide pill that sits mid-row. */
+.root[data-compact] {
+  position: static;
+  flex: 0 0 auto;
+}
+
+/* Donut only: a 36px-wide, 44px-tall tap target with the ring centred. */
+.root[data-compact] :global(.usage-pill) {
+  flex: 0 0 36px;
+  width: 36px;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
+}
+.root[data-compact] :global(.usage-pct) { display: none; }
+
+/* Right-align the popover with the header's content edge (the pill no longer
+   positions it). The legacy top / width / max-width rules still apply. */
+.root[data-compact] :global(.usage-menu) {
+  right: max(10px, env(safe-area-inset-right));
+}
+
+/* Unknown (no usage data yet) renders a DASHED ring; measured usage — including
+   a real 0% — keeps the solid ring. Shape only, no colour involved: the ring
+   is the full-circle background stroke (circumference ≈ 43.98 → 11 dashes), and
+   the foreground stroke (a zero-length round-cap dash at 0%, i.e. a dot) is
+   hidden so "no data" and "measured 0%" stay distinguishable. */
+.root[data-compact] :global(.usage-pill[data-usage="unknown"]) :global(.usage-donut-bg) {
+  stroke-dasharray: 2.2 1.8;
+}
+.root[data-compact] :global(.usage-pill[data-usage="unknown"]) :global(.usage-donut-fg) {
+  display: none;
+}

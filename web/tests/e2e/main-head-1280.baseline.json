@@ -1,0 +1,40 @@
+{
+  "$comment": "main-head full-tier facts at 1280 CSS px, recorded on the build BEFORE the compact header tier existed (HEAD 7d40ae3, probe label before-7d40ae3, 2026-12-07; identical for the demo / rungrp / stephier seeds in the touch and desktop contexts on chromium and firefox). Font-independent facts only, because CI fonts differ: pixel rects stay in the probe's local receipts. `headTier` is the EXPECTED constant, not a recorded one: the before build had no data-head-tier attribute, and the tiered build publishes `full` at >= 801 CSS px (web/src/App.tsx). `pill.textPattern` is asserted; `pill.recordedText` is only a receipt from the fresh fixture, because a session's usage (hence its pill text) depends on what earlier specs did to the shared demo directory.",
+  "headTier": "full",
+  "children": [
+    { "tag": "button", "classes": ["nav-toggle"], "ariaLabel": "Toggle sidebar" },
+    { "tag": "span", "classes": ["main-title", "has-menu"], "ariaLabel": null },
+    { "tag": "div", "classes": [], "ariaLabel": null },
+    { "tag": "div", "classes": ["usage"], "ariaLabel": null },
+    { "tag": "button", "classes": ["icon-btn"], "ariaLabel": "Code" },
+    { "tag": "button", "classes": ["icon-btn"], "ariaLabel": "Terminal" },
+    { "tag": "div", "classes": ["status-pop"], "ariaLabel": null },
+    { "tag": "div", "classes": ["notif"], "ariaLabel": null },
+    { "tag": "div", "classes": ["settings-wrap"], "ariaLabel": null }
+  ],
+  "controls": [
+    "nav-toggle",
+    "title",
+    "tab:Chat",
+    "tab:Changes",
+    "usage-pill",
+    "icon:Code",
+    "icon:Terminal",
+    "icon:Servers",
+    "icon:Notifications",
+    "icon:Settings"
+  ],
+  "titleVisible": true,
+  "tabs": ["Chat", "Changes"],
+  "moreViews": false,
+  "headerActionsTrigger": false,
+  "pill": {
+    "ariaLabel": "Usage",
+    "textPattern": "^(Usage|\\d+%)$",
+    "recordedText": { "demo": "Usage", "rungrp": "2%", "stephier": "75%" }
+  },
+  "gap": "10px",
+  "padding": { "left": "14px", "right": "14px" },
+  "iconBtn": { "fine": { "width": "26px", "height": "26px" }, "coarse": { "width": "36px", "height": "36px" } },
+  "collisions": { "a": 0, "b": 0, "c": 0, "d": 0, "e": 0 }
+}

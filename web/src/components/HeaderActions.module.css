@@ -1,0 +1,76 @@
+/* "Header actions" overflow of the compact header tier (O5 monitor-first
+   header; web/src/components/HeaderActions.tsx). Every class is local to the
+   module — the trigger itself keeps the shared global `.icon-btn` primitive so
+   the compact sizing rule in App.module.css applies to it like to its peers.
+
+   No mask-image / backdrop-filter / contain / content-visibility: the trigger
+   sits on the always-present header (see AGENTS.md → WebRender gotchas). */
+
+/* The positioning context for the dropdown. */
+.root {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+/* The attention dot (.status-dot, absolute) anchors to the trigger's corner. */
+.trigger {
+  position: relative;
+}
+
+/* Anchored under the trigger, right-aligned with it (the trigger is the last
+   header child, so the menu's right edge is the header's content edge — always
+   on screen). The surface mirrors the lifted floating-menu treatment the
+   legacy popovers get (80-professional-pass.css), from theme tokens. */
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: var(--z-popover);
+  min-width: 216px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: color-mix(in srgb, var(--bg-2) 90%, var(--fg) 10%);
+  border: 1px solid color-mix(in srgb, var(--fg) 24%, var(--border));
+  border-radius: 10px;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+/* Touch-sized rows (44px), full width, left-aligned label. */
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+.item:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.item:global(.on) { color: var(--accent); }
+.item:global(.warn) { color: var(--warn-fg); }
+
+.itemIcon {
+  display: inline-flex;
+  justify-content: center;
+  width: 18px;
+  flex: none;
+}
+.itemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

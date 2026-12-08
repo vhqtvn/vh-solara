@@ -16,6 +16,7 @@ import NoProjectState from "./components/NoProjectState";
 import NotificationCenter from "./components/NotificationCenter";
 import HeaderUsage from "./components/HeaderUsage";
 import StatusPopover from "./components/StatusPopover";
+import HeaderActions from "./components/HeaderActions";
 import SessionInspector from "./components/SessionInspector";
 import SessionContextMenu from "./components/SessionContextMenu";
 import Tooltip from "./components/Tooltip";
@@ -34,9 +35,10 @@ import OpenCodeLogsDialog from "./components/OpenCodeLogsDialog";
 import PerformanceDialog from "./components/PerformanceDialog";
 import ProtocolConfirm from "./components/ProtocolConfirm";
 import Icon from "./components/Icon";
+import styles from "./App.module.css";
 import { menuTriggers } from "./sessionMenu";
 import SessionRail from "./components/SessionRail";
-import { sidebarCollapsed, sidebarMode, sidebarWidth, toggleSidebar } from "./layout";
+import { compactHead, sidebarCollapsed, sidebarMode, sidebarWidth, toggleSidebar } from "./layout";
 import { installShapeTier, widthTier } from "./shapeTier";
 import { draft, selectedId, state } from "./sync";
 import { startDiagCapture } from "./sync/diaglog";
@@ -55,6 +57,10 @@ export default function App() {
   // tree's narrow-tier select-dismiss both drive the same drawer signal.
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [managedOpen, setManagedOpen] = createSignal(false);
+  // Servers popover (StatusPopover) open state. Owned here — not inside the
+  // component — because the compact header tier (<= 800 CSS px) renders no
+  // Servers trigger: its "Header actions" item opens the same single mount.
+  const [serversOpen, setServersOpen] = createSignal(false);
   // Back-dismissal for the App-local surfaces. navOpen is the NARROW (drawer)
   // slide-over only — gated on the sidebar MODE (S2b: width-tier driven), not
   // isDesktop, so the rail band (560–720 visual px) never binds a back entry
@@ -79,6 +85,18 @@ export default function App() {
   );
   // Path selection captured when the Code button is pressed (see its handlers).
   let codeBtnTarget: string | null = null;
+  // Open a captured path-like selection in the code viewer, then drop it. One
+  // closure for both Code entry points: the desktop header button below and
+  // the compact tier's "Open captured path" item (HeaderActions).
+  const openCapturedPath = (path: string) => {
+    openFileAt(path);
+    setPathSelection(null);
+    window.getSelection()?.removeAllRanges();
+  };
+  // Needs-review highlight of the Project-processes entry (both header tiers).
+  const managedWarn = () =>
+    !!managed() && (managed()!.state === "awaiting-trust" || managed()!.state === "changed");
+  const toggleManaged = () => setManagedOpen((v) => !v);
   // App root (`.app`) — the height-tier signal observes it (shapeTier.ts).
   let appEl: HTMLDivElement | undefined;
 
@@ -282,7 +300,7 @@ export default function App() {
           --z-drawer) still covers it and the chat keeps the remaining width. */}
       <SessionRail />
       <main class="main">
-        <header class="main-head">
+        <header class={`main-head ${styles.head}`} data-head-tier={compactHead() ? "compact" : "full"}>
           <button type="button" class="nav-toggle" onClick={toggleNav} aria-label="Toggle sidebar">
             <Icon name="menu" />
           </button>
@@ -312,8 +330,12 @@ export default function App() {
           </Show>
           <TabBar items={tabItems} active={view} onSelect={setView} />
           <Show when={selectedId()}>
-            <HeaderUsage sessionId={selectedId()!} onInspect={() => setInspectorOpen(true)} />
+            <HeaderUsage sessionId={selectedId()!} compact={compactHead()} onInspect={() => setInspectorOpen(true)} />
           </Show>
+          {/* Compact tier (<= 800 CSS px): Code / Terminal fold into the
+              HeaderActions overflow below. The full tier keeps them as they
+              were — same markup, order and handlers. */}
+          <Show when={!compactHead()}>
           <button
             type="button"
             class="icon-btn"
@@ -327,9 +349,7 @@ export default function App() {
               const target = codeBtnTarget;
               codeBtnTarget = null;
               if (target) {
-                openFileAt(target);
-                setPathSelection(null);
-                window.getSelection()?.removeAllRanges();
+                openCapturedPath(target);
                 return;
               }
               toggleCodeDock();
@@ -347,29 +367,50 @@ export default function App() {
           >
             <Icon name="terminal" />
           </button>
+          </Show>
           <Show when={managed()}>
             <div class="settings-wrap">
+              {/* Compact tier: only the button folds into HeaderActions. The
+                  panel keeps this one mount site; the wrap becomes an
+                  out-of-flow anchor (App.module.css). */}
+              <Show when={!compactHead()}>
               <button
                 type="button"
                 class="icon-btn"
-                classList={{
-                  on: managedOpen(),
-                  warn: managed()!.state === "awaiting-trust" || managed()!.state === "changed",
-                }}
+                classList={{ on: managedOpen(), warn: managedWarn() }}
                 aria-label="Project processes"
                 data-tip="Project processes (repo-declared)"
-                onClick={() => setManagedOpen((v) => !v)}
+                onClick={toggleManaged}
               >
                 <Icon name="cpu" />
               </button>
+              </Show>
               <Show when={managedOpen()}>
                 <ManagedPanel onClose={() => setManagedOpen(false)} />
               </Show>
             </div>
           </Show>
-          <StatusPopover />
+          <StatusPopover open={serversOpen} setOpen={setServersOpen} showTrigger={!compactHead()} />
           <NotificationCenter />
+          <Show when={compactHead()}>
+            <HeaderActions
+              onOpenPath={openCapturedPath}
+              onToggleCode={toggleCodeDock}
+              onToggleTerminal={() => setTermOpen((v) => !v)}
+              onServers={() => setServersOpen(true)}
+              onProcesses={toggleManaged}
+              onSettings={() => setSettingsOpen(true)}
+              onAdmin={() => setAdminOpen(true)}
+              codeShowing={codeShowing}
+              termOpen={termOpen}
+              managed={() => !!managed()}
+              managedWarn={managedWarn}
+            />
+          </Show>
           <div class="settings-wrap">
+            {/* Compact tier: Settings lives in HeaderActions; the wrap stays
+                mounted as the AdminMenu's anchor (one mount site). */}
+            <Show when={!compactHead()}>
             <button
               type="button"
               class="icon-btn settings-btn"
@@ -386,6 +427,7 @@ export default function App() {
             >
               <Icon name="settings" />
             </button>
+            </Show>
             <Show when={adminOpen()}>
               <AdminMenu onClose={() => setAdminOpen(false)} />
             </Show>

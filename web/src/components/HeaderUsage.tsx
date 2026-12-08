@@ -2,6 +2,7 @@ import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { contextUsage, fmtTok } from "../usage";
 import { bindBackDismiss } from "../lib/backStack";
 import QuotaPanel from "./QuotaPanel";
+import styles from "./HeaderUsage.module.css";
 
 // OpenChamber-style header Usage indicator: a compact donut + context% pill,
 // color-coded by threshold. Click opens a popover with the context breakdown,
@@ -13,7 +14,12 @@ function tone(pct: number | null): "ok" | "warn" | "hot" {
   return "ok";
 }
 
-export default function HeaderUsage(props: { sessionId: string; onInspect: () => void }) {
+export default function HeaderUsage(props: {
+  sessionId: string;
+  onInspect: () => void;
+  /** Compact header tier (<= 800 CSS px): donut only, no visible percentage. */
+  compact?: boolean;
+}) {
   const [open, setOpen] = createSignal(false);
   // Browser back dismisses the popover (and consumes its history entry).
   bindBackDismiss(open, () => setOpen(false), "usage");
@@ -39,14 +45,25 @@ export default function HeaderUsage(props: { sessionId: string; onInspect: () =>
   const C = 2 * Math.PI * 7;
   const pct = () => usage()?.pct ?? 0;
 
+  // Compact tier: the pill shows the donut only, so its accessible name has
+  // to carry what the hidden percentage text used to. "No data yet" (no usage
+  // record at all) is deliberately distinct from a MEASURED 0%.
+  const unknown = () => usage() == null;
+  const compactLabel = () => {
+    const u = usage();
+    if (!u) return "Usage: no data yet";
+    return u.pct != null ? `Usage ${u.pct}%` : `Usage ${fmtTok(u.used)} tokens`;
+  };
+
   return (
-    <div class="usage" ref={rootEl}>
+    <div class={`usage ${styles.root}`} ref={rootEl} data-compact={props.compact ? "" : undefined}>
       <button
         type="button"
         class="usage-pill"
         classList={{ [`t-${tone(usage()?.pct ?? null)}`]: true }}
-        aria-label="Usage"
+        aria-label={props.compact ? compactLabel() : "Usage"}
         data-tip="Context & quota usage"
+        data-usage={props.compact && unknown() ? "unknown" : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         <svg class="usage-donut" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">

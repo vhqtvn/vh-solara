@@ -168,3 +168,45 @@ export async function settledTopLineNumber(page: Page): Promise<number> {
 // this util is the bridge, the same way host-web/tests/e2e/util.ts re-exports
 // LS_KEY from ../../src/theme.
 export { THEMES } from "../../src/themeCatalog";
+
+// Press a main-header action at ANY viewport (header-o5). At <= 800 CSS px the
+// header publishes `data-head-tier="compact"`: the Code / Terminal / Servers /
+// Project-processes / Settings buttons are unmounted and live behind the
+// "Header actions" overflow trigger, so a direct `page.getByRole("button", …)`
+// click can no longer reach them. This helper routes through the overflow in
+// the compact tier and performs the pre-existing direct click in the full
+// tier, so a spec stays correct after `setViewportSize` to a narrow width.
+//
+// `name` is the control's accessible name in BOTH tiers (the overflow items
+// carry the same explicit aria-labels as the desktop buttons); `opts.exact`
+// is forwarded to both lookups exactly like a direct `getByRole` call.
+//
+// It never passes vacuously: when neither tier exposes the named control, the
+// final click times out instead of returning silently.
+export async function headerAction(
+  page: Page,
+  name: string,
+  opts: { exact?: boolean } = {},
+): Promise<void> {
+  const header = page.locator("header.main-head");
+  // The tier is ONE matchMedia("(max-width: 800px)") signal published as
+  // data-head-tier, and the attribute and the tier's DOM land in ONE Solid
+  // render. After a viewport resize WITHOUT a navigation the matchMedia `change`
+  // event lands asynchronously, so wait until the published tier agrees with the
+  // layout viewport — never a bare isVisible() probe (it can observe the
+  // previous tier) and never a race between the attribute read and the DOM.
+  await page.waitForFunction((max) => {
+    const el = document.querySelector("header.main-head[data-head-tier]");
+    return !!el && el.getAttribute("data-head-tier") === (window.innerWidth <= max ? "compact" : "full");
+  }, 800);
+  const tier = await header.getAttribute("data-head-tier");
+  if (tier === "compact") {
+    await header.locator('button[aria-label^="Header actions"]').click();
+    await page
+      .getByRole("dialog", { name: "Header actions" })
+      .getByRole("button", { name, exact: opts.exact })
+      .click();
+    return;
+  }
+  await header.getByRole("button", { name, exact: opts.exact }).click();
+}

@@ -35,7 +35,19 @@ const mq = window.matchMedia("(min-width: 721px)");
 const [isDesktop, setDesktop] = createSignal(mq.matches);
 mq.addEventListener?.("change", (e) => setDesktop(e.matches));
 
-export { sidebarWidth, sidebarCollapsed, isDesktop };
+// Reactive header-tier flag (O5 monitor-first header): at <= 800 CSS px the
+// main header switches to its compact DOM (title hidden; Code / Terminal /
+// Servers / Settings fold into one "Header actions" overflow). App publishes
+// this ONE signal as data-head-tier="compact|full" on header.main-head, so the
+// DOM structure and the scoped CSS key off the same fact. A JS signal rather
+// than a media/container query because the DOM must change (CSS alone cannot
+// unmount controls) and jsdom cannot see media queries. Deliberately NOT the
+// kill-switchable widthTier(): null there must keep reverting to this too.
+const headMq = window.matchMedia("(max-width: 800px)");
+const [compactHead, setCompactHead] = createSignal(headMq.matches);
+headMq.addEventListener?.("change", (e) => setCompactHead(e.matches));
+
+export { sidebarWidth, sidebarCollapsed, isDesktop, compactHead };
 
 // ── Sidebar presentation mode (Phase 3 S2b) ──────────────────────────────────
 // HOW the sidebar presents: "narrow" = the phone drawer (off-canvas, navOpen),

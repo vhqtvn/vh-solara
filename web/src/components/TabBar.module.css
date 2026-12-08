@@ -45,3 +45,18 @@
 .tabbar-select { min-width: 120px; }
 .tabbar-more { gap: 2px; width: auto; padding: 0 7px; }
 .tabbar-more-dots { font-size: 11px; letter-spacing: 1px; line-height: 1; }
+
+/* O5 compact header tier (<= 800 CSS px). Keyed on the attribute App publishes
+   on .main-head (web/src/App.tsx; signal: layout.ts compactHead) — never a
+   media query, so the DOM tier and this geometry share one source of truth.
+   The ⋯ button (36) plus the wrapper gap (4) reserve exactly MORE_W (40), and
+   tab padding is untouched, so TabBar.tsx's arithmetic is unchanged. The
+   measure row (aria-hidden, laid out) reads the same rules as the visible row,
+   so every width here is already inside the budget it measures. */
+:global(.main-head[data-head-tier="compact"]) .tabbar { gap: 4px; }
+:global(.main-head[data-head-tier="compact"]) .tabbar-more { width: 36px; min-height: 44px; padding: 0; }
+/* Target floors: every compact control is >= 44 high and >= 36 wide. The row
+   tab style only needs the height; the icon tab style is 32 wide on its own
+   (hence min-width), and the dropdown style's Select button is ~34 high. */
+:global(.main-head[data-head-tier="compact"]) :global(.tabbar-tab) { min-height: 44px; min-width: 36px; }
+:global(.main-head[data-head-tier="compact"]) .tabbar-select :global(.vh-select-btn) { min-height: 44px; }

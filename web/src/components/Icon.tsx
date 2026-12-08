@@ -168,6 +168,16 @@ const PATHS: Record<string, () => JSX.Element> = {
   // Folder — the labels group (browser-tab-group style). Used in the context
   // menu's Group submenu affordance + the inline group header on hover.
   folder: () => <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  // Horizontal ellipsis — the compact header's "Header actions" overflow
+  // trigger (web/src/components/HeaderActions.tsx). Three round dots drawn as
+  // stroked zero-ish-radius circles (feather "more-horizontal").
+  more: () => (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </>
+  ),
 };
 
 export default function Icon(props: { name: keyof typeof PATHS | string; size?: number }) {
