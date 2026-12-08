@@ -1974,6 +1974,237 @@ test("epsilon threshold: small scroll-ups drop following (data for the DEFER car
 });
 
 // ---------------------------------------------------------------------------
+// P4 / S2b — scroll-follow provenance: the scroll-event path and the
+// reached-bottom mirror (layout churn vs reader intent)
+// ---------------------------------------------------------------------------
+// Real-page twins of the unit pins in web/tests/unit/ChatViewScrollResize.test.tsx
+// (the "P4 Rule A" / "P4 Rule B" blocks), on the `rungrp` seed — the long
+// "Assistant run" whose COLLAPSED form fits a phone viewport — at 390×844.
+//
+//   Rule A (ChatView.tsx onScrolled, the scroll-away seam): while following, a
+//   scroll-up with NO fresh input that a layout frame evidences is that frame's
+//   scroll-anchoring churn — following keeps and the view re-glues. Inside the
+//   24px tail band only: a scroll-up that leaves the band keeps today's drop
+//   (test (4) "mid-stream scroll up" is the programmatic form).
+//   Rule B (onScrolled, the reached-bottom seam): an input-backed park is not
+//   re-engaged by the browser's clamp when a run collapses under the reader.
+
+// Count every ↓ Latest mount from here on (a transient mount IS the defect).
+async function countPillMounts(page: import("@playwright/test").Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__p4PillAdds = 0;
+    const isPill = (n: Node) =>
+      n instanceof Element && (n.matches("button.jump") || n.querySelector("button.jump"));
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) if (isPill(n)) w.__p4PillAdds++;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+}
+const pillMounts = (page: import("@playwright/test").Page) =>
+  page.evaluate(() => (window as any).__p4PillAdds as number);
+
+// Restore the pristine 5-row `rungrp` seed. The pins below PROMPT rungrp (a
+// user row + an assistant row), and assistant-run.spec.ts / main-head-budget.spec.ts
+// load the same seed WITHOUT a reset — so every prompting pin re-restores the
+// baseline in a finally (the suite is serial over one shared fixtureserver).
+async function resetRungrp(request: import("@playwright/test").APIRequestContext): Promise<void> {
+  const reset = await request.post("/oc/fixture/reset?session=rungrp", {
+    headers: { "X-VH-CSRF": "1" },
+  });
+  expect(reset.ok()).toBe(true);
+}
+
+// Load the pristine `rungrp` seed at 390×844, following the tail, no input.
+async function openRungrpAtTail(page: import("@playwright/test").Page, request: import("@playwright/test").APIRequestContext) {
+  await resetRungrp(request);
+  await page.setViewportSize({ width: 390, height: 844 }); // the file beforeEach re-applied VP
+  await page.goto(projectUrl("/?session=rungrp"));
+  await page.locator(".msg").first().waitFor({ state: "visible", timeout: 10000 });
+  await waitForReady(page);
+  await expectFollowingTail(page); // following the tail, no input
+}
+
+// Start a `rungrp` turn through the raw async route (no composer interaction,
+// no input) and wait until it is live.
+async function promptRungrp(page: import("@playwright/test").Page): Promise<void> {
+  await page.evaluate(async () => {
+    const res = await fetch(`/oc/session/rungrp/prompt_async`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-VH-CSRF": "1" },
+      body: JSON.stringify({ parts: [{ type: "text", text: "p4 scroll-follow probe" }] }),
+    });
+    if (!res.ok && res.status !== 204) throw new Error(`prompt_async rungrp -> ${res.status}`);
+  });
+  await expect(page.locator(".chat-live")).toBeVisible({ timeout: 8000 }); // live AND following
+}
+
+// (26a) Rule A on the real page — the S2 net-zero frame, in its stream form
+// (the shape the 12/12 both-engine reproduction used). Content shrinking
+// ABOVE the browser's scroll anchor while the tail grows in the SAME layout
+// keeps scrollHeight unchanged: the content ResizeObserver never fires, the
+// browser's scroll anchoring moves scrollTop UP by the shrink instead, and
+// that one scroll event reaches onScrolled with a residual the reducer can
+// only read as a scroll-up (its churn guards cover viewport delta and DOWN
+// inserts only). No input at all — so the scroll-away arm used to mount ↓
+// Latest inside the tail band for a reader who never scrolled, until the next
+// stream frame re-glued. Rule A reads the adjacent stream frame's
+// content-size change (the observer's stamp, within its churn window) as the
+// evidence that this scroll-up is layout, and re-glues instead. Both
+// mutations are SYNTHETIC (labelled), like (7)'s #__e2e_shrink_block; the
+// idle-page twin is deliberately NOT pinned — with no content change around
+// it, a no-input scroll-up keeps today's drop (see the unit pins).
+test("a net-zero layout frame during a stream (shrink above the anchor, growth below) never raises ↓ Latest", async ({ page, request }) => {
+  test.setTimeout(30_000);
+  try {
+    await openRungrpAtTail(page, request);
+
+    // Stage 1, idle: +20px on the FIRST row, far above the viewport — the tail
+    // re-glues (content grow), and the browser's anchor now sits below a row
+    // that can shrink.
+    await page.evaluate(() => {
+      const rows = document.querySelectorAll(".chat-scroll [data-mid]");
+      (rows[0] as HTMLElement).style.paddingBottom = "20px"; // SYNTHETIC
+    });
+    await expectFollowingTail(page);
+    await page.waitForTimeout(400);
+
+    await countPillMounts(page);
+    await promptRungrp(page);
+    // Right after a chunk lands — a content-size change the app's observer has
+    // just seen — the net-zero frame, so the adjacent stream frame is the only
+    // evidence available to Rule A (its churn window is far wider than a frame).
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const sc = document.querySelector(".chat-scroll") as HTMLElement;
+          const sh0 = sc.scrollHeight;
+          const tick = () => {
+            if (sc.scrollHeight === sh0) {
+              requestAnimationFrame(tick);
+              return;
+            }
+            // A chunk landed. rAF runs BEFORE this frame's ResizeObserver
+            // callbacks; hop one macrotask so the app's observer has seen the
+            // chunk before stage 2 changes the layout.
+            setTimeout(() => {
+              const rows = document.querySelectorAll(".chat-scroll [data-mid]");
+              (rows[0] as HTMLElement).style.paddingBottom = "17px"; // SYNTHETIC: 3px shrink above the anchor
+              (rows[rows.length - 1] as HTMLElement).style.paddingBottom = "3px"; // SYNTHETIC: 3px growth below it — net-zero
+              resolve();
+            }, 0);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+
+    await expect(page.locator(".working-text")).toHaveCount(0, { timeout: 15000 }); // the turn settles
+    await expectFollowingTail(page);
+    expect(await pillMounts(page), "↓ Latest mounted for a reader who never scrolled").toBe(0);
+  } finally {
+    await resetRungrp(request); // this pin prompted rungrp: restore the shared seed
+  }
+});
+
+// (26b) Rule A's own-evidence form on the real page (the scroll event observed
+// BEFORE the observer, carrying the frame's net shrink): the run collapses (an
+// animated disclosure) while streamed content lands at the tail. The same-task
+// tail padding GUARANTEES "shrink above + growth below in ONE layout" instead
+// of depending on a chunk coinciding with an animation step (a bare collapse
+// click is clean only because the observer usually runs first). On the BEFORE
+// tree this mounts a one-frame pill inside the tail band at the end of the
+// collapse animation. Chromium's mobile emulation is the context the
+// reproduction is stable in (12/12 cells; Firefox never reorders the collapse
+// frames this way), hence isMobile — which Firefox rejects, so this describe
+// is chromium-only. The collapse itself is a DOM click() — NOT a trusted
+// gesture, so it carries no input provenance.
+test.describe("P4 Rule A — phone viewport, touch (chromium mobile emulation)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+
+  test("a no-input collapse of an out-of-view run during a stream never raises ↓ Latest (not even transiently)", async ({ page, request }) => {
+    test.setTimeout(30_000);
+    try {
+      await openRungrpAtTail(page, request);
+
+      await countPillMounts(page);
+      await promptRungrp(page);
+      await page.waitForTimeout(300);
+
+      // The no-input collapse of the OUT-OF-VIEW run, plus 20px of tail growth in
+      // the SAME task (inside the band, so both kinds of Rule A evidence apply).
+      await page.evaluate(() => {
+        (document.querySelector("[data-activity-head]") as HTMLElement)!.click();
+        const rows = document.querySelectorAll(".chat-scroll [data-mid]");
+        (rows[rows.length - 1] as HTMLElement).style.paddingBottom = "20px"; // SYNTHETIC tail growth
+      });
+
+      await expect(page.locator(".working-text")).toHaveCount(0, { timeout: 15000 }); // the turn settles
+      await expectFollowingTail(page);
+      expect(await pillMounts(page), "↓ Latest mounted for a reader who never scrolled").toBe(0);
+    } finally {
+      await resetRungrp(request); // this pin prompted rungrp: restore the shared seed
+    }
+  });
+});
+
+// (26c) Rule B on the real page, with REAL input only: a wheel park at the run's
+// head (scrollTop > 0, so the collapse-to-fit must clamp the viewport), then a
+// real tap on the shared Activity control. The run collapses until everything
+// fits, the browser clamps the viewport to the bottom, and that clamp's scroll
+// event used to re-engage following exactly like a scroll-back-to-bottom — the
+// reader's park silently discarded (the BEFORE tree: 12/12 cells on both
+// engines, 390 touch). Touch context so the tap is a real touchscreen tap
+// (hasTouch; no isMobile — Firefox rejects it).
+test.describe("P4 Rule B — phone viewport, touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("a wheeled park survives a collapse-to-fit clamp: the system clamp is not the reader's scroll-back (↓ Latest stays)", async ({ page, request }) => {
+    test.setTimeout(30_000);
+    await openRungrpAtTail(page, request);
+    const scroll = page.locator(".chat-scroll");
+    const head = page.locator("[data-activity-head]").first();
+
+    // Park by REAL input: wheel up until the run's Activity head is in view,
+    // stopping while scrollTop is still > 0.
+    const c = await scroll.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    await page.mouse.move(c.x, c.y);
+    for (let i = 0; i < 12; i++) {
+      const st = await scroll.evaluate((el) => el.scrollTop);
+      const inView = await head.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const sc = el.closest(".chat-scroll")!.getBoundingClientRect();
+        return r.top >= sc.top && r.bottom <= sc.bottom;
+      });
+      if (inView && st > 0) break;
+      await page.mouse.wheel(0, -120);
+      await page.waitForTimeout(120);
+    }
+    await expect(page.locator("button.jump")).toBeVisible({ timeout: 3000 }); // parked by input
+    expect(await scroll.evaluate((el) => el.scrollTop), "park must leave room for the clamp").toBeGreaterThan(0);
+    await page.waitForTimeout(400); // the wheel's input freshness (300ms) expires; only the tap is fresh after
+
+    // The REAL tap: the run collapses until everything fits → the browser clamps.
+    const hb = (await head.boundingBox())!;
+    await page.touchscreen.tap(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await expect
+      .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 5000 })
+      .toBeLessThanOrEqual(1);
+    await expect.poll(() => scroll.evaluate((el) => el.scrollTop), { timeout: 5000 }).toBe(0);
+    await page.waitForTimeout(300);
+
+    // Rule B: the clamp was not the reader's scroll-back — the park survives
+    // and ↓ Latest is still the resume control …
+    await expect(page.locator("button.jump")).toBeVisible();
+    // … and still works: a real tap on it re-engages following.
+    await page.locator("button.jump").tap();
+    await expect(page.locator("button.jump")).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // E-ink display profile — auto-follow on settle (slice 5)
 // ---------------------------------------------------------------------------
 // While the profile is ON (booted via its SAVED preference — the manual

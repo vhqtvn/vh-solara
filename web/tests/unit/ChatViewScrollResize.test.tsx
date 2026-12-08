@@ -481,12 +481,13 @@ describe("P1-WEB-042 — scrollEl ResizeObserver nearBottom() re-engagement", ()
 // adjustment. When that event is observed BEFORE this observer runs (layout
 // forced inside a task, or a net-zero content-size change so the observer
 // never fires), the same residual arrives through onScrolled's scroll-away
-// branch instead, which has no provenance check (round-0 semantics pinned by
+// branch instead — that seam is the nested "P4 Rule A" block below (a scroll
+// event with NO layout evidence keeps its round-0 drop, pinned by
 // ChatViewEinkEscapeFollow.test.tsx "no escape: the SAME churn frame still
-// drops following"). This file pins the observer seam only.
+// drops following").
 //
 // Every pin records { pill, gap, startingMode, events } and asserts the record.
-describe("S2 — content-ResizeObserver upward residual: churn vs reader intent", () => {
+describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-event and reached-bottom seams)", () => {
   beforeEach(harnessBefore);
   afterEach(harnessAfter);
 
@@ -654,15 +655,19 @@ describe("S2 — content-ResizeObserver upward residual: churn vs reader intent"
     expect(scroll().scrollTop).toBe(0);
   });
 
-  // KNOWN mirror defect (plan 2026-12-07 §3 Decide: "intent lost by system
-  // contact"). The reached-bottom branch re-engages on a SYSTEM clamp exactly as
-  // it does for a genuine scroll-back-to-bottom: `readingParked()` only vetoes a
-  // fresh e-ink page write, and nothing consults the input-backed park
-  // (inputBackedAway) that onScrolled's scroll-away branch armed. The reader's
-  // deliberate park is silently converted back to tail-follow — the next turn
-  // then streams under their hands. `it.fails` pins the INTENDED behaviour: when
-  // this starts failing, the defect is fixed — flip it to `it`.
-  it.fails("P4b — an INPUT-backed park survives a collapse-to-fit clamp (KNOWN mirror defect: the clamp re-engages following)", async () => {
+  // FIXED (P4 / S2b, Rule B — plan 2026-12-07 §3 Decide: "intent lost by system
+  // contact"). The reached-bottom branch used to re-engage on a SYSTEM clamp
+  // exactly as it does for a genuine scroll-back-to-bottom: `readingParked()`
+  // only vetoed a fresh e-ink page write, and nothing consulted the input-backed
+  // park (inputBackedAway) that onScrolled's scroll-away branch armed. The
+  // reader's deliberate park was silently converted back to tail-follow — the
+  // next turn then streamed under their hands. Rule B: over an input-backed
+  // park, an arrival with NO reader movement (residual within epsilon) that a
+  // content shrink evidences is a layout clamp — the park and its pill stay.
+  // (Fresh input is deliberately NOT the discriminator: the collapse tap that
+  // causes this very clamp is itself fresh input — see P4-B5 in the Rule B
+  // block below.)
+  it("P4b — an INPUT-backed park survives a collapse-to-fit clamp (Rule B: a layout clamp is not the reader's scroll-back)", async () => {
     const h = await mountFollowingAtTail();
     const { container, scroll, content } = h;
     const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
@@ -718,5 +723,485 @@ describe("S2 — content-ResizeObserver upward residual: churn vs reader intent"
       events,
     });
     expect(scroll().scrollTop).toBe(UP_TOP - 100);
+  });
+
+  // ─── P4 / S2b — Rule A: the scroll-event seam ───────────────────────────────
+  //
+  // onScrolled's scroll-away branch (the `user-scroll-up` arm) is the OTHER door
+  // the same anchoring residual walks through: on a real engine the scroll event
+  // for a layout frame can be observed BEFORE the content ResizeObserver runs
+  // (S2 traces: stream-chunk frames arrive `scroll +24 → ro +26`), and a net-zero
+  // content frame never fires the observer at all (S2 probe `p2frame`, 12/12 on
+  // both engines). Rule A: while following, a scroll-up with NO fresh input is
+  // churn — following keeps and the view re-glues — iff the frame is evidenced
+  // as a layout frame by (a) the event's own net content shrink, or (b) a
+  // content-RO size change within CONTENT_CHURN_MS (one-shot per observed
+  // change, so a stale-input drag's second event still drops) AND the viewport
+  // stays inside the 24px tail band — the band bounds BOTH kinds (A7 for (b),
+  // A9 for (a): a scroll-up that leaves the tail band keeps the drop even when a
+  // content change coincides). Everything else keeps the round-0 drop: a GROW
+  // frame (the ChatViewEinkEscapeFollow.test.tsx `:311` pin's shape) and any
+  // scroll-up with no layout evidence (focus, find-in-page, hash, a
+  // programmatic scroll-up).
+  describe("P4 Rule A — a no-input scroll-away evidenced as a layout frame is churn (scroll-event seam)", () => {
+    // The real-engine Order-B frame: a run body collapses 60px ABOVE the browser's
+    // scroll anchor while a streamed chunk lands 8px at/below it, in ONE layout.
+    // Anchoring moves scrollTop 600→540; scrollHeight 1000→948; the viewport sits
+    // 8px above the new tail. residual −8 (user-scroll-up for the reducer — its
+    // churn guards cover viewport delta and DOWN inserts only), contentDelta −52.
+    const ANCHORED_ST = 540;
+    const ANCHORED_SH = 948; // new tail = 948 − 400 = 548
+
+    // (b) evidence: a streamed chunk grows the content (1000 → 1020) and the
+    // content RO re-glues to the new tail (620) — the size change is OBSERVED.
+    async function mountAfterStreamedChunk() {
+      const h = await mountFollowingAtTail();
+      setGeom(h.scroll(), { scrollHeight: SH + 20 });
+      ControllableRO.trigger(h.content()); // the chunk's RO frame: re-glue to 1020 − 400 = 620
+      await flushMicro();
+      expect(h.scroll().scrollTop).toBe(620);
+      expect(h.container.querySelector(".jump")).toBeNull();
+      return h;
+    }
+
+    it("P4-A1 — no input + a net-shrink frame observed before the observer: churn — no pill, re-glued to the tail", async () => {
+      const { container, scroll } = await mountFollowingAtTail();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+      ];
+      setGeom(scroll(), { scrollTop: ANCHORED_ST, scrollHeight: ANCHORED_SH });
+      events.push(`layout frame: collapse 60px above the anchor + 8px growth below → st ${ANCHORED_ST}, sh ${ANCHORED_SH}, ch ${PORT} (gap 8); residual −8, contentDelta −52; NO content RO yet`);
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("scroll event (observed BEFORE the observer): no input, net shrink → churn → re-glue");
+
+      // INTENDED (Rule A(a)): no reader intent + the event's own content shrink +
+      // the viewport inside the tail band (gap 8) = scroll-anchoring churn.
+      // Following keeps, the viewport is re-glued to the new tail, and no
+      // park/latch is armed. (Outside the band the same evidence keeps the drop
+      // — A9.)
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: false,
+        gap: 0,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(548); // re-glued to the new tail
+    });
+
+    it("P4-A2 — the same frame right after a wheel on .chat-main is reader intent: following drops and the pill mounts at gap 8", async () => {
+      const { container, scroll, main } = await mountFollowingAtTail();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+      ];
+      main().dispatchEvent(new WheelEvent("wheel", { deltaY: -8, bubbles: true }));
+      events.push("wheel(−8) on .chat-main: pendingInputAt stamped (fresh)");
+      setGeom(scroll(), { scrollTop: ANCHORED_ST, scrollHeight: ANCHORED_SH });
+      events.push(`layout frame: st ${ANCHORED_ST}, sh ${ANCHORED_SH}, ch ${PORT} (gap 8); residual −8, contentDelta −52`);
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("scroll event: residual −8 with fresh input → reader intent → drop");
+
+      // INTENDED: fresh physical input keeps the real drop path — the reader's
+      // position wins, the pill is their resume control.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: true,
+        gap: 8,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(ANCHORED_ST); // no re-glue over the reader
+    });
+
+    it("P4-A3 — no input and NO content change (focus / find-in-page / hash / a programmatic scroll-up): today's drop stands", async () => {
+      const { container, scroll } = await mountFollowingAtTail();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+      ];
+      setGeom(scroll(), { scrollTop: TAIL - 30 });
+      events.push(`scroll event: st ${TAIL - 30}, sh ${SH}, ch ${PORT} (gap 30); residual −30, contentDelta 0, no content RO`);
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("scroll event: no input, no layout evidence → drop (round-0 semantics)");
+
+      // INTENDED: an input-less system scroll-up with no content change is not
+      // attributable to a layout frame — it drops exactly as before Rule A.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: true,
+        gap: 30,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(TAIL - 30);
+    });
+
+    it("P4-A4 — no input + a net-zero frame right after a content-RO size change, inside the tail band: churn — no pill, re-glued", async () => {
+      const { container, scroll } = await mountAfterStreamedChunk();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+        "streamed chunk: sh 1000→1020, content-RO re-glue → st 620 (a content size change was observed)",
+      ];
+      setGeom(scroll(), { scrollTop: 617 });
+      events.push("net-zero layout frame: shrink 3px above the anchor + grow 3px below → st 617, sh 1020 (gap 3); residual −3, contentDelta 0; the observer does NOT fire");
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("scroll event: no input, a content size change was just observed, gap 3 inside the 24px band → churn → re-glue");
+
+      // INTENDED (Rule A(b)): the S2 probe's `p2frame` defect shape — the pill
+      // used to mount 3px above the tail with the newest content on screen.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: false,
+        gap: 0,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(620); // re-glued to the tail
+    });
+
+    it("P4-A5 — the observer-evidenced absorption is ONE-SHOT: the next no-input scroll-up with no layout change since drops", async () => {
+      const { container, scroll } = await mountAfterStreamedChunk();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+        "streamed chunk: sh 1000→1020, content-RO re-glue → st 620 (a content size change was observed)",
+      ];
+      setGeom(scroll(), { scrollTop: 617 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("net-zero frame + scroll event: absorbed (the one scroll event the observed change explains)");
+      expect(container.querySelector(".jump")).toBeNull(); // precondition: the layout-evidenced event was absorbed
+
+      setGeom(scroll(), { scrollTop: 590 });
+      events.push("scroll event: st 590, sh 1020, ch 400 (gap 30); residual −27, contentDelta 0, NO new content RO");
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("scroll event: no input, the observed change was already consumed → drop");
+
+      // INTENDED: one observed size change explains ONE scroll event (an anchoring
+      // adjustment dispatches one). A stale-input drag's second event carries no
+      // new layout evidence and must still drop — the reader can always park.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: true,
+        gap: 30,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(590);
+    });
+
+    it("P4-A6 — the observer-evidenced absorption is BOUNDED: the same net-zero frame drops once CONTENT_CHURN_MS has elapsed", async () => {
+      // ChatView.tsx stamps `contentResizeAt = Date.now()` in the content RO and
+      // compares `Date.now() - contentResizeAt < CONTENT_CHURN_MS` (300) in
+      // onScrolled. Freeze exactly that clock (the real timers behind
+      // flushMicro/flushRaf stay real) so the window boundary is deterministic.
+      let now = Date.now();
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const { container, scroll } = await mountAfterStreamedChunk();
+        const events = [
+          "load: maybeRestore pins → following",
+          `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+          "streamed chunk: content-RO size change observed at t0 (frozen clock)",
+          "clock → t0 + 301ms (CONTENT_CHURN_MS = 300 elapsed)",
+          "net-zero frame + scroll event: st 617, sh 1020 (gap 3); residual −3, no input → the window expired → drop",
+        ];
+        now += 301;
+        setGeom(scroll(), { scrollTop: 617 });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+
+        // INTENDED: the window is the only variable that changed (contrast P4-A4,
+        // same geometry, same provenance, absorbed). Past it, the drop stands.
+        expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+          pill: true,
+          gap: 3,
+          startingMode: "following (tail, gap 0)",
+          events,
+        });
+        expect(scroll().scrollTop).toBe(617);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it("P4-A7 — no input + a recent content-RO size change, but the frame leaves the viewport OUTSIDE the 24px tail band: today's drop stands", async () => {
+      const { container, scroll } = await mountAfterStreamedChunk();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+        "streamed chunk: sh 1000→1020, content-RO re-glue → st 620 (a content size change was observed)",
+        "net-zero layout frame: shrink 40px above the anchor + grow 40px below → st 580, sh 1020 (gap 40); residual −40, contentDelta 0",
+        "scroll event: no input, a size change was observed, but gap 40 is outside the band → drop",
+      ];
+      setGeom(scroll(), { scrollTop: 580 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+
+      // INTENDED: the observer-evidenced absorption is limited to the in-band
+      // pill the defect names; a material no-input scroll-up still drops.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: true,
+        gap: 40,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(580);
+    });
+
+    it("P4-A8 — a no-input GROW frame (content +200, residual −60; the ChatViewEinkEscapeFollow `:311` shape) still drops", async () => {
+      const { container, scroll } = await mountFollowingAtTail();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+        "layout frame: content +200 while the viewport moved 60px above the clamped expectation → st 540, sh 1200 (gap 260); residual −60, contentDelta +200, no content RO",
+        "scroll event: no input, a GROW carries no anchoring-churn evidence → drop",
+      ];
+      setGeom(scroll(), { scrollTop: 540, scrollHeight: 1200 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+
+      // INTENDED: the own-event evidence is a SHRINK (content above the anchor
+      // collapsing); a grow keeps the round-0 drop — the `:311` pin's semantics.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: true,
+        gap: 260,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(540);
+    });
+
+    it("P4-A9 — (a) evidence OUTSIDE the band: an input-less scroll-up that leaves the tail band still drops when a content shrink coincides (the e2e \"mid-stream scroll up\" shape)", async () => {
+      const { container, scroll } = await mountFollowingAtTail();
+      const events = [
+        "load: maybeRestore pins → following",
+        `clamp→tail scroll event: reached-bottom, baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`,
+        "layout frame: content −100 (a run above collapsing) while an input-less scroll-up moves the viewport to the top → st 0, sh 900 (gap 500); residual −500, contentDelta −100; no content RO yet",
+        "scroll event: no input, the event's own shrink is (a) evidence, but gap 500 is outside the band → drop",
+      ];
+      setGeom(scroll(), { scrollTop: 0, scrollHeight: SH - 100 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+
+      // INTENDED: the tail band bounds BOTH kinds of layout evidence. During a
+      // stream a content change next to any given scroll event is the common
+      // case, so it cannot vouch for a viewport that moved AWAY from the tail
+      // (find-in-page, hash, focus, a navigator jump, a programmatic
+      // scroll-away). Captured on the real page: scroll-follow.spec's
+      // "mid-stream scroll up still surfaces the Latest button" scrolls to the
+      // top right as the turn starts (the content shrank 1528→1413 in that
+      // frame); with (a) unbounded the arm absorbed the 1101px scroll-up and
+      // re-glued, so ↓ Latest never mounted.
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: true,
+        gap: 500,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(0); // not re-glued
+    });
+  });
+
+  // ─── P4 / S2b — Rule B: the reached-bottom seam ─────────────────────────────
+  //
+  // The reached-bottom arm re-engaged following over ANY park that is neither a
+  // fresh e-ink page write nor an active restore contract — including the
+  // input-backed park onScrolled's own scroll-away branch arms. Rule B: an
+  // input-backed park is released only by the reader's movement (a residual
+  // beyond epsilon: their scroll back down) or an explicit transition
+  // (jumpToLatest — the pill — which never passes through this arm). An arrival
+  // with NO reader movement that a content shrink evidences is the browser's
+  // clamp (a run collapsing until everything fits): the park and its pill stay.
+  describe("P4 Rule B — a layout clamp does not re-engage following over an input-backed park (reached-bottom seam)", () => {
+    // The collapse-to-fit geometry: scrollHeight 1000 → 300 (≤ PORT: everything
+    // fits) and the browser clamps scrollTop 300 → 0.
+    const COLLAPSED_SH = 300;
+
+    it("P4-B2 — the clamp scroll event observed BEFORE the observer (the event itself carries the shrink): park + pill survive", async () => {
+      const h = await mountFollowingAtTail();
+      const { container, scroll, content } = h;
+      const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+      await parkReader(h, true, events);
+
+      setGeom(scroll(), { scrollTop: 0, scrollHeight: COLLAPSED_SH });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("collapse-to-fit: sh 1000→300, clamp st 300→0; scroll event FIRST: contentDelta −700, residual 0 → reached-bottom");
+      ControllableRO.trigger(content());
+      await flushMicro();
+      events.push("content-RO (not following, no restored anchor, latch clear): baseline advance only");
+
+      // INTENDED (Rule B via the event's own shrink): the clamp is fully explained
+      // by the layout change — no reader movement — so the park survives.
+      expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+        pill: true,
+        gap: -100,
+        startingMode: "not following (input-backed park, gap 300)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(0);
+    });
+
+    it("P4-B3 — the reader's own scroll back down (fresh wheel) re-engages following and RELEASES the park", async () => {
+      const h = await mountFollowingAtTail();
+      const { container, scroll, content, main } = h;
+      const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+      await parkReader(h, true, events);
+
+      main().dispatchEvent(new WheelEvent("wheel", { deltaY: TAIL - UP_TOP, bubbles: true }));
+      events.push(`wheel(+${TAIL - UP_TOP}) on .chat-main: pendingInputAt stamped (fresh)`);
+      setGeom(scroll(), { scrollTop: TAIL });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push(`scroll event st ${UP_TOP}→${TAIL} (residual +${TAIL - UP_TOP}): reached-bottom by reader movement → re-engage`);
+      expect(container.querySelector(".jump")).toBeNull(); // following re-engaged
+
+      // ...and the park is RELEASED: a later system clamp is P4a's case again.
+      setGeom(scroll(), { scrollTop: 0, scrollHeight: COLLAPSED_SH });
+      ControllableRO.trigger(content());
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("later collapse-to-fit clamp: nothing of the reader's to protect → stays following");
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: false,
+        gap: -100,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+    });
+
+    it("P4-B4 — an explicit jump (the ↓ Latest pill → jumpToLatest) re-engages over the park", async () => {
+      const h = await mountFollowingAtTail();
+      const { container, scroll, content } = h;
+      const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+      await parkReader(h, true, events);
+
+      (container.querySelector(".jump") as HTMLButtonElement).click();
+      await flushMicro();
+      events.push("pill click → jumpToLatest: explicit re-engage (park released) + pin");
+      expect(container.querySelector(".jump")).toBeNull();
+      expect(scroll().scrollTop).toBe(SH); // pin() (unclamped in jsdom)
+
+      // The collapse-to-fit afterwards is a no-op re-engage: still following.
+      setGeom(scroll(), { scrollTop: 0, scrollHeight: COLLAPSED_SH });
+      ControllableRO.trigger(content());
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("collapse-to-fit clamp afterwards: still following");
+      expect(pinRecord(container, scroll(), "following (tail, gap 0)", events)).toEqual({
+        pill: false,
+        gap: -100,
+        startingMode: "following (tail, gap 0)",
+        events,
+      });
+    });
+
+    it("P4-B5 — a FRESH TAP on a transcript control (pointerdown, no scroll) followed by the clamp: the park still survives — freshness is not the discriminator", async () => {
+      const h = await mountFollowingAtTail();
+      const { container, scroll, content, main } = h;
+      const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+      await parkReader(h, true, events);
+
+      // The Activity control's tap: pointerdown bubbles from the button to
+      // .chat-main, so the input sensor stamps pendingInputAt (FRESH) — exactly
+      // like a scroll gesture would. It is not a scroll.
+      main().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      events.push("tap on the run's Activity control (pointerdown on .chat-main): pendingInputAt re-stamped (fresh); no scroll input");
+
+      // Collapse-to-fit with the observer FIRST (the real-page order: the content
+      // RO runs, then the clamp's scroll event arrives with a zero residual).
+      setGeom(scroll(), { scrollTop: 0, scrollHeight: COLLAPSED_SH });
+      ControllableRO.trigger(content());
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("collapse-to-fit: sh 1000→300, clamp st 300→0; content-RO (shrink observed) + zero-residual scroll event → reached-bottom");
+
+      // INTENDED: input is fresh, yet nothing moved by the reader — the clamp is
+      // layout, not a scroll-back. The park and its pill stay.
+      expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+        pill: true,
+        gap: -100,
+        startingMode: "not following (input-backed park, gap 300)",
+        events,
+      });
+      expect(scroll().scrollTop).toBe(0);
+    });
+
+    it("P4-B6 — a scroll back down with STALE input (a touch drag that began more than INPUT_FRESHNESS_MS ago) still re-engages", async () => {
+      // A native touch pan stops delivering pointer events once the browser takes
+      // the gesture (pointercancel); its scroll events — and a fling's momentum —
+      // keep arriving long after the 300ms freshness window. Reader MOVEMENT, not
+      // input freshness, is what releases the park.
+      let now = Date.now();
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const h = await mountFollowingAtTail();
+        const { container, scroll } = h;
+        const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+        await parkReader(h, true, events);
+        now += 1000; // the drag began long after the last pointer event
+        events.push("clock → +1000ms: pendingInputAt is stale");
+        setGeom(scroll(), { scrollTop: TAIL });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push(`scroll event st ${UP_TOP}→${TAIL} (residual +${TAIL - UP_TOP}, stale input): reader movement → re-engage`);
+        expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+          pill: false,
+          gap: 0,
+          startingMode: "not following (input-backed park, gap 300)",
+          events,
+        });
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it("P4-B7 — a decelerating arrival whose last step is within epsilon (no layout shrink) re-engages", async () => {
+      const h = await mountFollowingAtTail();
+      const { container, scroll } = h;
+      const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+      await parkReader(h, true, events);
+      setGeom(scroll(), { scrollTop: TAIL - 2 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      setGeom(scroll(), { scrollTop: TAIL - 1 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("fling tail: st 598 → 599 (final step +1, within epsilon); reached-bottom, no shrink evidence → re-engage");
+
+      // INTENDED: the shrink evidence (not the residual alone) is what marks a
+      // clamp — a reader's final one-pixel step still re-engages.
+      expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+        pill: false,
+        gap: 1,
+        startingMode: "not following (input-backed park, gap 300)",
+        events,
+      });
+    });
+
+    it("P4-B8 — a viewport-grow clamp (bug-2b's scroll-event shape) is not Rule B's clamp: following still re-engages", async () => {
+      const h = await mountFollowingAtTail();
+      const { container, scroll } = h;
+      const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+      await parkReader(h, true, events);
+      // clientHeight 400 → 720: max 280 < scrollTop 300 → the browser clamps.
+      setGeom(scroll(), { scrollTop: 280, clientHeight: 720 });
+      scroll().dispatchEvent(new Event("scroll"));
+      await flushMicro();
+      events.push("viewport grow ch 400→720: clamp st 300→280; zero residual, contentDelta 0, NO content shrink → re-engage");
+
+      // INTENDED: Rule B is scoped to content-shrink clamps (the collapse-to-fit
+      // mirror defect); the near-tail viewport-grow recovery keeps its contract.
+      expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+        pill: false,
+        gap: 0,
+        startingMode: "not following (input-backed park, gap 300)",
+        events,
+      });
+    });
   });
 });

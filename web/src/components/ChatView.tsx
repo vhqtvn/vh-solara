@@ -98,6 +98,20 @@ const INPUT_FRESHNESS_MS = 300;
 // provenance gate (a genuine wheel/key within the window carries fresh input
 // and keeps the real drop path).
 const EINK_ESCAPE_CHURN_MS = 500;
+// P4 (S2b): how long after the contentEl ResizeObserver OBSERVED a content-size
+// change a no-input scroll event may be attributed to that layout change (Rule A
+// (b) and Rule B's observer-evidenced clamp in onScrolled). The scroll event a
+// layout change produces is dispatched within a frame or two of its RO
+// delivery — but the frame that needs the voucher often has NO RO of its own: a
+// net-zero content frame (a shrink above the anchor paid for by growth below)
+// never fires the observer, and a scroll event observed AFTER the observer
+// holds a baseline the observer already advanced. Only the ADJACENT stream
+// frame can vouch then, and the live stream re-renders at a coalesced ~5fps
+// (Part.tsx FRAME_MS = 200), so 300ms = one coalescing period + a slow (30 Hz,
+// e-ink) frame of slack. Both consumers are additionally bounded (Rule A: inside
+// the 24px tail band, (b) one-shot per observed change; Rule B: zero reader
+// residual), so the window cannot widen their reach.
+const CONTENT_CHURN_MS = 300;
 // Keys that scroll a scroll container when focus is inside it (arrows,
 // PageUp/PageDown, Home/End, Space) or activate the focused control
 // (Enter/Space — e.g. a navigator dot fired from the keyboard). The
@@ -695,6 +709,20 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
   // signal from real input events OUTSIDE onScrolled is what defeats it.)
   let pendingInputAt = 0; // ms timestamp of the last physical input over the chat viewport region; 0 = none
   let inputBackedAway = false; // durable: the current off-tail episode is input-backed
+  // P4 (S2b): the last content-size change the contentEl ResizeObserver
+  // OBSERVED, and the last one that shrank the content (ms timestamps; 0 =
+  // none). Stamped in that observer against the geometry baseline BEFORE any
+  // branch advances it, so they describe the layout frame itself. onScrolled
+  // reads them as layout evidence the geometry classifier cannot supply: a
+  // scroll event observed BEFORE the observer still holds the pre-layout
+  // baseline (its own contentDelta shows), while one observed AFTER it holds a
+  // baseline the observer already advanced (only the stamp shows). Consumers:
+  // Rule A (b) — a no-input scroll-away right after an observed change is that
+  // change's scroll-anchoring churn (in-band only; one-shot: contentResizeAt is
+  // consumed on use) — and Rule B — a zero-residual bottom contact right after
+  // an observed SHRINK is the browser's clamp, not the reader's scroll-back.
+  let contentResizeAt = 0;
+  let contentShrinkAt = 0;
   createEffect(() => {
     const w = working();
     if (!ready()) return;
@@ -1463,6 +1491,13 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
       if (maybeRestore()) return;
       if (!scrollEl) return;
       const current = geom(scrollEl);
+      // P4: record what THIS frame did to the content size, before any branch
+      // below advances the baseline — onScrolled's layout evidence (see the
+      // decl). {-1,-1,-1} sentinel (pre-first-pin) records nothing.
+      if (pinnedGeom.scrollHeight >= 0 && current.scrollHeight !== pinnedGeom.scrollHeight) {
+        contentResizeAt = Date.now();
+        if (current.scrollHeight < pinnedGeom.scrollHeight) contentShrinkAt = Date.now();
+      }
       // Single scroll-action gate per cycle: tail-follow XOR read-anchor, never
       // both. following() picks the axis; maybeRestore already returned above if
       // it owned this cycle. The dual-axis reducer decomposes content-delta +
@@ -1862,6 +1897,9 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
       !escapeFreshInput &&
       einkEscapeAt !== 0 &&
       Date.now() - einkEscapeAt < EINK_ESCAPE_CHURN_MS;
+    // Rule A (P4 / S2b) layout evidence: the contentEl RO observed a content
+    // size change within CONTENT_CHURN_MS (see the contentResizeAt decl).
+    const roObservedChurn = contentResizeAt !== 0 && Date.now() - contentResizeAt < CONTENT_CHURN_MS;
     if (escapeChurn && (d.intent === "user-scroll-up" || d.intent === "user-scroll-down")) {
       setFollowing(true);
       setUserScrolledUp(false);
@@ -1870,6 +1908,55 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
       preArmGap = Infinity;
       endAnchorServo(); // re-engage following ⇒ anchor servo state is stale, drop it
       pin(); // INSTANT re-glue (direct scrollTop write)
+    } else if (
+      // Rule A (P4 / S2b) — the scroll-event twin of the content-RO rule F1.
+      // While following, a scroll-up with NO fresh wheel/pointer/key input that
+      // a layout frame evidences, INSIDE the tail band, is that frame's
+      // scroll-anchoring churn, not a reader gesture: content shrinking ABOVE
+      // the browser's anchor node while the tail grows moves scrollTop UP with
+      // the newest content still on screen, and the reducer's churn guards
+      // cover viewport delta and DOWN inserts only. Dropping mounted ↓ Latest
+      // inside the 24px tail band for a reader who never scrolled. Two kinds of
+      // evidence, one arm:
+      //   (a) the event's own content shrink (d.contentDelta < 0): the scroll
+      //       event was observed BEFORE the observer (S2 traces: stream frames
+      //       arrive `scroll +24 → ro +26`), so the baseline still shows this
+      //       frame's net shrink. A GROW is deliberately NOT evidence
+      //       (ChatViewEinkEscapeFollow's no-escape pin keeps its drop).
+      //   (b) a content size change the observer saw within CONTENT_CHURN_MS,
+      //       ONE-SHOT (the stamp is consumed): the net-zero frame fires no
+      //       observer of its own, so only the adjacent stream frame vouches —
+      //       weak, timing-based evidence, hence confined to the single scroll
+      //       event an anchoring adjustment dispatches (a stale-input touch
+      //       drag's next event carries no new evidence and still drops).
+      // The band (nearBottom) is part of the claim for BOTH kinds, not a
+      // convenience: inside it the newest content is still on screen, so the
+      // re-glue undoes at most the band's width of nobody's scroll. A scroll-up
+      // that LEAVES the band keeps today's drop even when a content change
+      // coincides — during a stream a size change near any given event is the
+      // common case, so it cannot vouch for a viewport that moved away from the
+      // tail (find-in-page, hash, focus, a navigator jump, or the programmatic
+      // scroll-away scroll-follow.spec's "mid-stream scroll up" performs: with
+      // (a) unbounded it was absorbed and yanked 1101px back to the tail).
+      // Everything else keeps the drop below: fresh input (a real gesture
+      // reaches this handler carrying it), and any scroll-up with no layout
+      // evidence (focus, find-in-page, hash, a programmatic scroll).
+      // following() is part of the condition: a parked or restored reader never
+      // enters.
+      following() &&
+      d.intent === "user-scroll-up" &&
+      !(pendingInputAt !== 0 && Date.now() - pendingInputAt < INPUT_FRESHNESS_MS) &&
+      nearBottom() &&
+      (d.contentDelta < 0 || roObservedChurn)
+    ) {
+      if (roObservedChurn) contentResizeAt = 0; // one-shot: an observed change explains ONE scroll event
+      // Stay glued (the F1 churn idiom): re-glue to the new tail, epsilon-guarded
+      // so a no-op frame writes nothing, and suppressed under a blocker-card
+      // hold exactly like the RO re-pin. No latch, no park: nothing was intent.
+      if (!holdActive()) {
+        const target = Math.max(0, current.scrollHeight - current.clientHeight);
+        if (Math.abs(current.scrollTop - target) > 1) scrollEl.scrollTop = target;
+      }
     } else if (d.intent === "reached-bottom") {
       // Restored-reader ownership (O4, the landing-contract fix): while a
       // restored contract is active (restoredAnchorId set), SYSTEM-driven
@@ -1902,9 +1989,40 @@ export default function ChatView(props: { sessionId: string; draft?: boolean }) 
         // clear, no read ack. The baseline advance + drift-servo code below
         // still runs (the geometric truth is recorded); the read-mode RO
         // correction keeps holding the anchor through later churn.
+      } else if (
+        // Rule B (P4 / S2b): an INPUT-backed park meeting the browser's CLAMP.
+        // The reader parked by real input (inputBackedAway, armed above); a run
+        // collapsing until everything fits then shrinks the scroll range under
+        // them and the browser clamps the viewport to the bottom. That is
+        // layout, not their scroll-back, so it must not silently convert the
+        // park into tail-follow (the next turn would stream under their
+        // hands). The discriminator is READER MOVEMENT, not input freshness:
+        // a genuine scroll back down carries a residual beyond epsilon, while a
+        // clamp leaves the position exactly where content + range account for
+        // it (|residual| <= 1). Freshness cannot do the job here — the collapse
+        // tap that causes this very clamp is itself fresh input (pointerdown on
+        // .chat-main), and a native touch pan stops delivering pointer events
+        // once the browser takes the gesture, so a touch fling back to the
+        // bottom arrives with stale input and must still re-engage. The
+        // residual alone is not enough either (a decelerating fling's last step
+        // can sit inside epsilon), so a content SHRINK must evidence the frame:
+        // this event's own (observed before the observer) or one the observer
+        // saw within CONTENT_CHURN_MS (observed after it — the real-page order:
+        // the collapse's RO runs first and advances the baseline). Scoped to
+        // content shrinks on purpose: a viewport-grow clamp is bug-2b's
+        // recovery shape and keeps re-engaging here like its RO twin.
+        inputBackedAway &&
+        Math.abs(d.residualUserDelta) <= 1 &&
+        (d.contentDelta < 0 || (contentShrinkAt !== 0 && Date.now() - contentShrinkAt < CONTENT_CHURN_MS))
+      ) {
+        // Preserve the park: no following flip, latch/park markers untouched
+        // (the "↓ Latest" pill stays as the resume control), no read ack. The
+        // baseline advance below still runs (the geometric truth is recorded).
+        // The reader's ways out are unchanged: their own scroll back down
+        // (residual → the re-engage arm), or the pill (jumpToLatest).
       } else {
-        // Re-engage following (scroll-back-to-bottom, or a clamp that landed
-        // us at the bottom). Clear the intent latch + ack unread.
+        // Re-engage following (scroll-back-to-bottom, or a clamp over a park
+        // that is not input-backed). Clear the intent latch + ack unread.
         setFollowing(true);
         setUserScrolledUp(false);
         setReadingParked(false); // back at the tail by genuine intent — reading mode ended
