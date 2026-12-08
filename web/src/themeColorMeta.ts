@@ -3,10 +3,12 @@
 // Why: on Android Chrome a standalone PWA paints its status bar from the
 // MAIN-FRAME document's theme-color meta. index.html ships a STATIC value
 // (#0a0c10 — the Dark canvas) that must stay there: it is the pre-boot /
-// splash fallback, and it is pinned in step with background_color /
-// theme_color in public/manifest.webmanifest (a splash color cannot follow a
-// theme — tests/e2e/pwa.spec.ts). This module makes the RUNTIME value follow
-// the active theme instead, by writing the theme's `--bg` into that meta.
+// splash fallback, kept equal to the manifest's theme_color (a splash color
+// cannot follow a theme). That AUTHORED pair — the static metas of both
+// index.html files against public/manifest.webmanifest — is pinned by
+// tests/unit/themeColorFallbackParity.test.ts. This module makes the RUNTIME
+// value follow the active theme instead, by writing the theme's `--bg` into
+// that meta.
 //
 // How: read the COMPUTED `--bg` of <html> — the same resolve-from-computed-
 // styles approach themeTokens.ts uses for embedded views. One read covers the
@@ -25,9 +27,19 @@
 // cross-document `storage` sync, the visibility catch-up, the e-ink reactive
 // apply) — plus ONE direct call at registration, because the boot
 // applyTheme() runs before this listener exists. A leaf module on purpose:
-// theme.ts must not depend on it. host-web/src/theme.ts carries its own copy
-// of this sync for the folded posture (there the host shell is the main
-// frame) — the two theme systems are independent, so the two metas are too.
+// theme.ts must not depend on it.
+//
+// SHARED BY BOTH FRONTENDS: host-web/src/theme.ts imports this same function
+// for the folded posture (there the host shell is the main frame) and calls it
+// last in applyHostTheme() — ONE implementation, no private copy. The helper
+// only ever touches the document it is CALLED on, so the two theme systems
+// and their metas stay independent even though the code is shared.
+//
+// That import is one of the two sanctioned host-web → web/ cross-tree
+// imports, and it is safe ONLY while this file stays IMPORT-FREE: an `import`
+// added here would drag its target into the host bundle AND break the docker
+// image (both Dockerfiles COPY this single file as the complete closure).
+// Pinned by tests/unit/hostWebCrossTreeImport.guard.test.ts.
 
 /** The document's theme-color meta, created (in <head>) on demand. Searched
  *  document-wide so a meta placed outside <head> is reused, never duplicated. */

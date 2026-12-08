@@ -3,8 +3,9 @@
 // Single source of truth for the curated theme list, shared by BOTH SPAs:
 //   - web/src/theme.ts       (the single-server SPA's theme runtime; re-exports this)
 //   - host-web/src/theme.ts  (the host shell's INDEPENDENT theme runtime)
-// The host deliberately imports ONLY this catalog module (never the full
-// web/src/theme.ts): that module registers localStorage `storage` listeners
+// The host deliberately imports from web/ ONLY this catalog and the
+// import-free themeColorMeta.ts leaf — never the full web/src/theme.ts
+// RUNTIME: that module registers localStorage `storage` listeners
 // for the SPA's keys and mutates <html> on remote writes — importing it into
 // the host document would accidentally couple the host theme to the SPA theme
 // (an explicit non-goal in the folded same-origin posture). Keeping this file

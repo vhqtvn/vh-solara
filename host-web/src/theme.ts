@@ -10,9 +10,19 @@
 // are load-bearing: neither document's `storage` listener can fire for the
 // other's theme writes.
 //
-// Catalog: reuses the SPA's curated THEMES via the shared pure-data module
-// web/src/themeCatalog.ts (see that file for why the host must NOT import the
-// full web/src/theme.ts runtime). "custom" (the SPA's user-built theme) is
+// Shared leaves — the ONLY host-web → web/ cross-tree imports:
+//   - web/src/themeCatalog.ts — the SPA's curated THEMES, pure data;
+//   - web/src/themeColorMeta.ts — syncThemeColorMeta(), the theme-color meta
+//     helper this module calls last in applyHostTheme().
+// Both are import-free leaves with no module-level side effects, so bundling
+// either pulls in nothing else. What the host must NOT import is the STATEFUL
+// web theme RUNTIME, web/src/theme.ts: it registers `storage` listeners for
+// the SPA's keys and mutates <html> on remote writes — importing it into the
+// host document would couple the host theme to the SPA theme. (That specific
+// leaf is sanctioned; the runtime stays forbidden. The list is pinned by
+// web/tests/unit/hostWebCrossTreeImport.guard.test.ts, which also asserts both
+// leaves stay import-free and that both repo Dockerfiles COPY them into the
+// docker hostbuild stage.) "custom" (the SPA's user-built theme) is
 // deliberately NOT offered in the host v1 picker — curated catalog only.
 //
 // Application model mirrors the SPA's: `.theme-<id>` class on <html>; the
@@ -23,6 +33,7 @@
 
 import { createSignal } from "solid-js";
 import { THEMES, type ThemeDef } from "../../web/src/themeCatalog";
+import { syncThemeColorMeta } from "../../web/src/themeColorMeta";
 
 /** Storage key — follows the host's `vh-host:*` convention; MUST NOT collide
  * with the SPA's `vh.theme.v1` / `vh.theme.custom.v1` (same origin when folded). */
@@ -62,39 +73,19 @@ function readStored(): string {
 const [hostTheme, setHostThemeState] = createSignal<string>(readStored());
 export { hostTheme };
 
-/** Rewrite <meta name="theme-color"> to the active theme's computed `--bg`.
- *
- * Android Chrome paints a standalone PWA's status bar from the MAIN-FRAME
- * document's theme-color meta, and in the folded production posture that main
- * frame is THIS host shell (the /app pane iframes are invisible to it). The
- * static value in index.html (#0a0c10) only covers first paint — the inline
- * pre-paint script runs before the stylesheet loads, so it cannot read `--bg`
- * — and is kept in step with the shared web/public/manifest.webmanifest.
- *
- * Reads the COMPUTED token off <html>: one read covers the class-less :root
- * default (dark) and every `.theme-<id>` block, so no palette value lives
- * here. The value written is the engine's serialized token, verbatim
- * (Chromium shortens #ffffff to #fff — still a valid colour). No-op while the
- * token computes empty (stylesheets not applied yet): the previous value
- * stays rather than being blanked. An unchanged value skips the DOM write.
- *
- * Own copy of the SPA's web/src/themeColorMeta.ts on purpose: the host keeps
- * an independent leaf theme module (see the header), the two frontends are
- * built and reviewed separately, and the two metas belong to two different
- * documents with independent theme systems. */
-function syncThemeColorMeta(): void {
-  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
-  if (!bg) return;
-  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (!meta) {
-    const head = document.head;
-    if (!head) return;
-    meta = document.createElement("meta");
-    meta.setAttribute("name", "theme-color");
-    head.appendChild(meta);
-  }
-  if (meta.getAttribute("content") !== bg) meta.setAttribute("content", bg);
-}
+// <meta name="theme-color"> ↔ the active theme's canvas. The implementation
+// is the SHARED leaf web/src/themeColorMeta.ts — one copy for both frontends
+// (see the header for why importing that leaf is sanctioned).
+//
+// Why the HOST document needs it: Android Chrome paints a standalone PWA's
+// status bar from the MAIN-FRAME document's theme-color meta, and in the
+// folded production posture that main frame is THIS host shell (the /app pane
+// iframes are invisible to it). The static value in index.html only covers
+// first paint — the inline pre-paint script runs before the stylesheet loads,
+// so it cannot read `--bg` — and is kept in step with the shared
+// web/public/manifest.webmanifest. The helper reads the computed `--bg` of the
+// document it is CALLED on, so each frontend's meta follows its OWN theme: the
+// two theme systems stay independent, only the code is shared.
 
 /** Apply the current theme to this document (idempotent). Removes ALL
  * `theme-*` classes first so a stray pre-paint class (see index.html — the

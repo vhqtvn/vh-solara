@@ -106,11 +106,11 @@ if (standalone === "code") {
   // theme-color meta ↔ the active theme. Android Chrome paints a standalone
   // PWA's status bar from the MAIN-FRAME document's meta — in the single-server
   // posture that is this document (the folded posture's main frame is the host
-  // shell, which carries its own sync in host-web/src/theme.ts). index.html's
-  // static value is only the pre-boot fallback. Same registry as the pushes
-  // above, so EVERY apply route keeps the meta in step; plus ONE direct call,
-  // because the boot applyTheme() above ran before this listener existed. See
-  // themeColorMeta.ts.
+  // shell, which calls the SAME shared syncThemeColorMeta on its own document
+  // — host-web/src/theme.ts). index.html's static value is only the pre-boot
+  // fallback. Same registry as the pushes above, so EVERY apply route keeps
+  // the meta in step; plus ONE direct call, because the boot applyTheme()
+  // above ran before this listener existed. See themeColorMeta.ts.
   syncThemeColorMeta();
   onThemeApplied(syncThemeColorMeta);
   // Embed-gated document-liveness heartbeat (no-op when standalone). When this

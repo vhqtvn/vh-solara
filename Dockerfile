@@ -25,15 +25,19 @@ WORKDIR /app
 COPY host-web/package.json host-web/package-lock.json ./host-web/
 RUN cd host-web && npm ci
 COPY host-web ./host-web
-# host-web/src/theme.ts imports the shared pure-data theme catalog across
-# trees (../../web/src/themeCatalog, introduced in 5d24f3f); web/ otherwise
-# lives only in the webbuild stage. Copy JUST that one file so vite can
-# resolve the import here, mirroring the Dockerfile.e2e hostbuild fix
-# (e726b4e): themeCatalog.ts is deliberately import-free (see its header),
-# so a single file is the complete dependency closure. Placed after the
-# host-web COPY (npm ci layer untouched) so catalog edits only invalidate
-# the final build layer.
+# host-web/src/theme.ts imports two shared leaves across trees from web/src
+# (../../web/src/themeCatalog, introduced in 5d24f3f, and
+# ../../web/src/themeColorMeta); web/ otherwise lives only in the webbuild
+# stage. Copy JUST those files so vite can resolve the imports here,
+# mirroring the Dockerfile.e2e hostbuild fix (e726b4e): both are deliberately
+# import-free (see their headers), so single files are the complete
+# dependency closures. ONE COPY LINE PER FILE — web/tests/unit/
+# hostWebCrossTreeImport.guard.test.ts matches each source immediately after
+# COPY, and fails until every sanctioned cross-tree file is listed here AND
+# in Dockerfile.e2e. Placed after the host-web COPY (npm ci layer untouched)
+# so leaf edits only invalidate the final build layer.
 COPY web/src/themeCatalog.ts ./web/src/
+COPY web/src/themeColorMeta.ts ./web/src/
 # The folded host build ALSO needs the staged single-server SPA shell: the
 # spaEntryPreload plugin in host-web/vite.config.ts (page-load-perf P2)
 # mirrors web/dist-build/index.html's content-hashed entry tags into the

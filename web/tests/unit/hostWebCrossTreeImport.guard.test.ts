@@ -2,16 +2,30 @@
 //
 // CROSS-TREE IMPORT GUARD (host-web → web/).
 //
-// Background: host-web/src/theme.ts imports the SPA's curated theme catalog
-// via `../../web/src/themeCatalog` — the ONE sanctioned host-web → web/
-// cross-tree import. The repo's two docker build stages (repo-root Dockerfile
-// and Dockerfile.e2e) have no web/ tree in their hostbuild stage, so that
-// import only works there because both Dockerfiles explicitly
-// `COPY web/src/themeCatalog.ts ./web/src/` (e726b4e for Dockerfile.e2e,
-// 274b25e for Dockerfile). A NEW cross-tree import added under host-web/src
+// Background: host-web/src/theme.ts imports two SPA-owned leaves across the
+// tree — the curated theme catalog via `../../web/src/themeCatalog` and the
+// theme-color meta helper via `../../web/src/themeColorMeta`. Those are the
+// ONLY sanctioned host-web → web/ cross-tree imports (the list is
+// SANCTIONED_CROSS_TREE_IMPORTS below). The repo's two docker build stages
+// (repo-root Dockerfile and Dockerfile.e2e) have no web/ tree in their
+// hostbuild stage, so those imports only work there because both Dockerfiles
+// explicitly COPY each file (e726b4e for Dockerfile.e2e's catalog line,
+// 274b25e for Dockerfile's). A NEW cross-tree import added under host-web/src
 // stays green in every local lane (the file exists in a checkout) and only
 // breaks the docker image at build time. This test is the tripwire: it fails
-// `npm run test:unit` the moment a second host-web → web/ import appears.
+// `npm run test:unit` the moment a host-web → web/ import outside the
+// sanctioned list appears, or a sanctioned entry drifts.
+//
+// Three contracts, one list:
+//   1. host-web/src carries no cross-tree import beyond the list;
+//   2. each Dockerfile COPYs every listed file into its hostbuild stage —
+//      ONE file per entry, which is a complete dependency closure only
+//      because …
+//   3. … every listed file is IMPORT-FREE (asserted below). That is also what
+//      keeps the sanction from becoming a route into the stateful web theme
+//      runtime (web/src/theme.ts — SPA-key storage listeners, <html>
+//      mutation): a file that imports ANYTHING, that runtime included, cannot
+//      be listed without turning this guard red.
 //
 // Approach (deliberately cheap — regex over source text, no parser, no
 // typecheck dependency):
@@ -47,11 +61,27 @@ const HOST_WEB_SRC = path.join(repoRoot, "host-web", "src");
  * The complete sanctioned-exception list for host-web → web/ cross-tree
  * imports. Every entry MUST have a matching `COPY <repo-path> ./web/src/`
  * line in BOTH repo-root Dockerfiles (asserted below), because the docker
- * hostbuild stages have no web/ tree otherwise.
+ * hostbuild stages have no web/ tree otherwise — and its target file MUST be
+ * IMPORT-FREE (asserted below): that single COPY'd file is the complete
+ * dependency closure only while it imports nothing.
  */
 const SANCTIONED_CROSS_TREE_IMPORTS: ReadonlyArray<{ file: string; spec: string }> = [
+  // Pure data: the curated theme list both SPAs share.
   { file: "host-web/src/theme.ts", spec: "../../web/src/themeCatalog" },
+  // syncThemeColorMeta(): reads the CALLER's computed `--bg` and writes the
+  // caller's own theme-color meta. Import-free and side-effect-free at module
+  // level, so the host's theme state, storage key and listeners stay its own.
+  { file: "host-web/src/theme.ts", spec: "../../web/src/themeColorMeta" },
 ];
+
+/**
+ * The repo path a sanctioned specifier resolves to: `../../web/src/x` (or the
+ * TS ESM `.js` form `../../web/src/x.js`) → `web/src/x.ts`. This is the file
+ * the Dockerfiles must COPY and the import-free contract (3) reads.
+ */
+function sanctionedTargetFile(s: { spec: string }): string {
+  return s.spec.replace(/^\.\.\/\.\.\//, "").replace(/\.js$/, "") + ".ts";
+}
 
 /** A specifier "escapes into web/" if it reaches repo-root web/ from ANY
  * depth under host-web/src: `../../web/` (files directly in src) and its
@@ -151,23 +181,29 @@ const FORMS: ReadonlyArray<{ kind: string; re: RegExp }> = [
   { kind: "dynamic import", re: /\bimport\s*\(\s*(['"`])([^'"`]+)\1\s*\)/g },
 ];
 
-/** Scan one source text; returns cross-tree hits sorted by line. The input is
+type ImportHit = { line: number; spec: string; form: string };
+
+/** Every import-form specifier in one source text — cross-tree or not, so a
+ * sanctioned file's OWN imports are visible too. Sorted by line. The input is
  * treated as ORIGINAL text (comment blanking happens inside). */
-function scanText(text: string): Array<{ line: number; spec: string; form: string }> {
+function importSpecs(text: string): ImportHit[] {
   const stripped = blankComments(text);
-  const hits: Array<{ line: number; spec: string; form: string }> = [];
+  const hits: ImportHit[] = [];
   for (const form of FORMS) {
     for (const m of stripped.matchAll(form.re)) {
       // form 4 captures the quote in m[1] and the specifier in m[2]; forms
       // 1–3 capture the specifier in m[1]. Normalize:
       const spec = form.kind === "dynamic import" ? m[2] : m[1];
       if (spec == null || m.index == null) continue;
-      if (CROSS_TREE.test(spec)) {
-        hits.push({ line: lineOf(stripped, m.index), spec, form: form.kind });
-      }
+      hits.push({ line: lineOf(stripped, m.index), spec, form: form.kind });
     }
   }
   return hits.sort((a, b) => a.line - b.line);
+}
+
+/** Cross-tree hits only (sorted by line) — what the live scan reports. */
+function scanText(text: string): ImportHit[] {
+  return importSpecs(text).filter((h) => CROSS_TREE.test(h.spec));
 }
 
 /** Recursively collect .ts/.tsx files under `dir` (deterministic order). */
@@ -201,11 +237,15 @@ function escapeRe(s: string): string {
  * must be COPYed into the docker hostbuild stage — in BOTH repo Dockerfiles.
  * `../../web/src/themeCatalog` → `web/src/themeCatalog.ts` (TS ESM `.js`
  * specifiers are mapped to their `.ts` source).
+ *
+ * The source must sit IMMEDIATELY after `COPY`: one COPY line per file. A
+ * combined `COPY a.ts b.ts ./web/src/` credits only its FIRST source — the
+ * second file still reads as missing (pinned in the self-check below).
  */
 function dockerfileProblems(dfName: string, content: string): string[] {
   const problems: string[] = [];
   for (const s of SANCTIONED_CROSS_TREE_IMPORTS) {
-    const copySrc = s.spec.replace(/^\.\.\/\.\.\//, "").replace(/\.js$/, "") + ".ts";
+    const copySrc = sanctionedTargetFile(s);
     const copyRe = new RegExp(`^COPY\\s+${escapeRe(copySrc)}\\s`, "m");
     if (!copyRe.test(content)) {
       problems.push(
@@ -245,8 +285,8 @@ function crossTreeProblems(hits: Hit[]): string[] {
         "violation either:",
         "  1. REMOVE the import (preferred — keep host-web self-contained), or",
         "  2. add the matching COPY line to BOTH docker files — repo-root",
-        "     Dockerfile AND Dockerfile.e2e (see the existing",
-        "     `COPY web/src/themeCatalog.ts ./web/src/` lines) — AND extend",
+        "     Dockerfile AND Dockerfile.e2e (one `COPY <file> ./web/src/` line",
+        "     per file; see the existing ones) — AND extend",
         "     SANCTIONED_CROSS_TREE_IMPORTS in this test.",
       ].join("\n"),
     );
@@ -273,6 +313,33 @@ function crossTreeProblems(hits: Hit[]): string[] {
   return problems;
 }
 
+/**
+ * Contract 3 — a sanctioned file must be IMPORT-FREE. Returns one problem per
+ * import found in `source` (empty = clean). Pure: the live assertion below
+ * reads the real files, the self-check feeds it synthetic sources.
+ */
+function leafImportProblemsIn(target: string, source: string): string[] {
+  return importSpecs(source).map(
+    (h) =>
+      `${target}:${h.line}: ${h.spec}  (${h.form}) — every sanctioned cross-tree ` +
+      `file must be IMPORT-FREE. Each list entry is ONE COPY line in each ` +
+      `Dockerfile, so that file has to be its whole dependency closure: an ` +
+      `import here (of the stateful web/src/theme.ts runtime above all) breaks ` +
+      `the docker hostbuild stage and drags whatever it imports into the host. ` +
+      `Keep the file self-contained, or give the host a local copy instead.`,
+  );
+}
+
+/** Live read of every sanctioned target file — repo paths in the problems. */
+function leafImportProblems(): string[] {
+  const problems: string[] = [];
+  for (const s of SANCTIONED_CROSS_TREE_IMPORTS) {
+    const target = sanctionedTargetFile(s);
+    problems.push(...leafImportProblemsIn(target, fs.readFileSync(path.join(repoRoot, target), "utf8")));
+  }
+  return problems;
+}
+
 describe("host-web → web/ cross-tree import guard", () => {
   it("host-web/src contains only the sanctioned cross-tree imports into web/", () => {
     expect(crossTreeProblems(scanHostWebSrc())).toEqual([]);
@@ -283,6 +350,10 @@ describe("host-web → web/ cross-tree import guard", () => {
       dockerfileProblems(df, fs.readFileSync(path.join(repoRoot, df), "utf8")),
     );
     expect(problems).toEqual([]);
+  });
+
+  it("every sanctioned cross-tree file is import-free (one COPY line is its complete closure)", () => {
+    expect(leafImportProblems()).toEqual([]);
   });
 
   // Synthetic self-checks: pin the matcher itself so the live guard above
@@ -329,43 +400,105 @@ describe("host-web → web/ cross-tree import guard", () => {
       expect(scanText(src)).toEqual([]);
     });
 
-    it("dockerfileProblems fails a Dockerfile missing the COPY line", () => {
-      expect(dockerfileProblems("Dockerfile", "FROM scratch\nRUN nothing\n")).toHaveLength(1);
+    it("dockerfileProblems fails a Dockerfile missing a COPY line — and demands EVERY copy", () => {
+      // No COPY line at all: one problem per sanctioned entry.
+      expect(dockerfileProblems("Dockerfile", "FROM scratch\nRUN nothing\n")).toHaveLength(
+        SANCTIONED_CROSS_TREE_IMPORTS.length,
+      );
+      // Only the catalog copy: the leaf's is still missing → exactly one
+      // problem, naming the Dockerfile and the file.
+      const partial = dockerfileProblems("Dockerfile.e2e", "COPY web/src/themeCatalog.ts ./web/src/\n");
+      expect(partial).toHaveLength(1);
+      expect(partial[0]).toContain("Dockerfile.e2e is missing `COPY web/src/themeColorMeta.ts ./web/src/`");
+      // Both copies, one line each → clean.
       expect(
-        dockerfileProblems("Dockerfile.e2e", "COPY web/src/themeCatalog.ts ./web/src/\n"),
+        dockerfileProblems(
+          "Dockerfile.e2e",
+          "COPY web/src/themeCatalog.ts ./web/src/\nCOPY web/src/themeColorMeta.ts ./web/src/\n",
+        ),
       ).toEqual([]);
+      // A COMBINED copy line credits only its FIRST source (the guard matches
+      // each source immediately after COPY) — the second file still reads as
+      // missing. Keep one line per file.
+      expect(
+        dockerfileProblems("Dockerfile", "COPY web/src/themeCatalog.ts web/src/themeColorMeta.ts ./web/src/\n"),
+      ).toEqual([
+        "Dockerfile is missing `COPY web/src/themeColorMeta.ts ./web/src/` — the sanctioned import host-web/src/theme.ts → ../../web/src/themeColorMeta breaks the docker hostbuild stage without it (see e726b4e / 274b25e for the pattern).",
+      ]);
     });
 
-    it("crossTreeProblems: sanctioned hit passes; missing/changed entry fires the DRIFT path", () => {
-      const sanctionedHit: Hit = {
-        file: "host-web/src/theme.ts",
-        line: 25,
-        spec: "../../web/src/themeCatalog",
-        form: "import",
-      };
+    /** One clean hit per sanctioned entry — what the live scan yields today. */
+    const allSanctionedHits = (): Hit[] =>
+      SANCTIONED_CROSS_TREE_IMPORTS.map((s, i) => ({ file: s.file, line: 25 + i, spec: s.spec, form: "import" }));
 
-      // Exact sanctioned hit → clean.
-      expect(crossTreeProblems([sanctionedHit])).toEqual([]);
+    it("crossTreeProblems: the complete sanctioned set passes; a missing/changed entry fires the DRIFT path", () => {
+      // The FIRST sanctioned entry (the catalog) is the mutation subject.
+      const CATALOG_SPEC = SANCTIONED_CROSS_TREE_IMPORTS[0].spec;
+      const withCatalogSpecChanged = (hits: Hit[]): Hit[] =>
+        hits.map((h) => (h.spec === CATALOG_SPEC ? { ...h, spec: CATALOG_SPEC + "X" } : h));
 
-      // Sanctioned entry gone entirely → exactly the drift problem, with the
-      // card-prescribed message naming BOTH Dockerfiles.
+      // The complete sanctioned set → clean.
+      expect(crossTreeProblems(allSanctionedHits())).toEqual([]);
+
+      // All sanctioned entries gone → exactly the drift problem, with the
+      // card-prescribed message naming BOTH Dockerfiles and EVERY entry.
       const gone = crossTreeProblems([]);
       expect(gone).toHaveLength(1);
       expect(gone[0]).toContain(
         "sanctioned cross-tree import changed — update this exception list AND both Dockerfile COPY lines (Dockerfile, Dockerfile.e2e)",
       );
-      expect(gone[0]).toContain("no longer found: host-web/src/theme.ts → ../../web/src/themeCatalog");
+      for (const s of SANCTIONED_CROSS_TREE_IMPORTS) {
+        expect(gone[0]).toContain(`no longer found: ${s.file} → ${s.spec}`);
+      }
 
-      // Spec changed → BOTH halves fire: the new spec is unsanctioned AND the
-      // old sanctioned spec has drifted. This is the regression pin for the
-      // spec-level drift comparison — a self-comparing `s.spec === s.spec`
-      // yields only the unsanctioned half (length 1), missing the drift.
-      const changed = crossTreeProblems([{ ...sanctionedHit, spec: "../../web/src/themeCatalogX" }]);
+      // Catalog spec changed → BOTH halves fire: the new spec is unsanctioned
+      // AND the old sanctioned spec has drifted. This is the regression pin
+      // for the spec-level drift comparison — a self-comparing `s.spec ===
+      // s.spec` yields only the unsanctioned half (length 1), missing the drift.
+      const changed = crossTreeProblems(withCatalogSpecChanged(allSanctionedHits()));
       expect(changed).toHaveLength(2);
       expect(changed[0]).toContain("New host-web → web/ cross-tree import(s) detected:");
-      expect(changed[0]).toContain("host-web/src/theme.ts:25: ../../web/src/themeCatalogX");
+      expect(changed[0]).toContain(`host-web/src/theme.ts:25: ${CATALOG_SPEC}X`);
       expect(changed[1]).toContain("sanctioned cross-tree import changed");
-      expect(changed[1]).toContain("no longer found: host-web/src/theme.ts → ../../web/src/themeCatalog");
+      expect(changed[1]).toContain(`no longer found: host-web/src/theme.ts → ${CATALOG_SPEC}`);
+      // … and ONLY that entry: an untouched sanctioned import is not drift.
+      for (const s of SANCTIONED_CROSS_TREE_IMPORTS.slice(1)) {
+        expect(changed[1]).not.toContain(`no longer found: ${s.file} → ${s.spec}`);
+      }
+
+      // HALF the list is not clean either: one sanctioned hit on its own
+      // leaves every other entry "no longer found".
+      const half = crossTreeProblems([allSanctionedHits()[0]]);
+      expect(half).toHaveLength(1);
+      expect(half[0]).toContain("sanctioned cross-tree import changed");
+    });
+
+    it("leafImportProblemsIn: an import in a sanctioned file is red — the stateful runtime included; prose is not", () => {
+      // A leaf that imports the stateful web theme runtime: exactly the route
+      // the sanction must never open.
+      expect(
+        leafImportProblemsIn("web/src/themeColorMeta.ts", 'import { applyTheme } from "./theme";\nexport const x = 1;'),
+      ).toEqual([
+        expect.stringContaining(
+          "web/src/themeColorMeta.ts:1: ./theme  (import) — every sanctioned cross-tree file must be IMPORT-FREE",
+        ),
+      ]);
+      // Every import form counts, cross-tree or not, static or dynamic.
+      expect(leafImportProblemsIn("x.ts", 'const m = await import("./y");\nexport { z } from "./w";')).toHaveLength(2);
+      // Comment-only mentions are not imports — both real leaves carry prose
+      // ABOUT imports in their headers, and must stay clean.
+      expect(
+        leafImportProblemsIn(
+          "web/src/themeCatalog.ts",
+          [
+            "// The host deliberately imports from web/ ONLY this catalog and the",
+            "// import-free themeColorMeta.ts leaf — never the full web/src/theme.ts",
+            "// RUNTIME.",
+            '/* import { x } from "../../web/src/theme"; */',
+            "export const THEMES = [];",
+          ].join("\n"),
+        ),
+      ).toEqual([]);
     });
   });
 });
