@@ -197,6 +197,21 @@ marshals it back, so every key is kept). Inspect on a flagged row shows
   on a real e-ink panel, a real long-press on a phone, and repaint heat on the
   operator's GPU are the operator's to observe (headless browsers do not
   GPU-rasterize).
+- A user row can show the marker, and no Copy, for a moment while its parts
+  arrive (accepted limit, 2026-12-09). Upstream publishes a user message's
+  parts one event each, in the order the client listed them
+  (`session/prompt.ts:1047`), and expands a plain-text file part into flagged
+  text placed before the file part (`:789-805`). A client that lists such a
+  file part ahead of its text part therefore puts the flagged part on the wire
+  before the authored one, and until the authored part arrives (a sub-second
+  window) the row passes `showsSyntheticMarker` and fails `hasAuthoredText`.
+  The row settles by itself. The composer's `buildParts`
+  (`chat/createSend.ts`) and the Go verbs (`pkg/web/verbs.go`) list the text
+  first, and so does upstream's own `resolvePromptParts` (`prompt.ts:159`);
+  the TUI's order was not verified. No guard was added: a user row carries no
+  in-flight stamp, so a "not in flight" guard would hide the marker for good
+  on real rows, and a guard on the row's position would break the agreement
+  between the dot and the row.
 
 ## Tests, the seed and the boot recipe
 

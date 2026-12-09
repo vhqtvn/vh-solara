@@ -20,9 +20,9 @@ Treat any user- or prompt-supplied dated path (e.g., in `docs/checkpoints/` or `
 
 Always start your search in `docs/planning/` and `docs/checkpoints/`.
 
-## Current pointers (as of 2026-08-20)
+## Current pointers (as of 2026-12-09)
 
 - **Backlog**: [`docs/planning/backlog.md`](backlog.md)
 - **Roadmap**: [`docs/planning/roadmap.md`](roadmap.md)
-- **Latest Checkpoint**: `docs/checkpoints/2026-08-20-ui-zoom-placement-campaign-closure.md`
+- **Latest Checkpoint**: `docs/checkpoints/2026-12-09-t5-authored-projection-closeout.md`
 - **Archived History**: `docs/planning/archive/` contains older completed/cancelled backlog tasks normalized out of the active list.
