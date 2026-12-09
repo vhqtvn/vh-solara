@@ -20,7 +20,11 @@
 //     contract are untouched, and an in-place part update keeps the row;
 //   - actions: Copy (tap and hold) writes authored text only; Copy and Retry
 //     are OFFERED only on user rows that have authored text (a marker row has
-//     neither button); the user-row Copy label does not promise reasoning.
+//     neither button); the user-row Copy label does not promise reasoning;
+//   - in place: a part-less user row that receives its authored text keeps its
+//     row and gains Copy and Retry; a row whose flagged part arrives first
+//     shows the marker until the authored part lands, then yields — and on
+//     that row both payloads carry the authored text only.
 //
 // Messages and parts are built as LOCAL literals (the harness `mkUser` is
 // part-less and its `mkTextPart` takes no extra field): the harness itself is
@@ -29,7 +33,7 @@
 // spelled out.
 import "./_chatRowHarness";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup } from "@solidjs/testing-library";
+import { cleanup, waitFor } from "@solidjs/testing-library";
 import { fireEvent } from "@testing-library/dom";
 import {
   installClipboardSpy,
@@ -41,6 +45,8 @@ import {
   streamPart,
 } from "./_chatRowHarness";
 import { SYNTHETIC_MARKER_PREFIX } from "../../src/lib/msgText";
+import { __resetOutboxForTests } from "../../src/lib/outbox";
+import { __resetSendActionStatusForTests, sendActionsFor } from "../../src/lib/sendActionStatus";
 import { setState } from "../../src/sync/store";
 
 const SID = "s-authored";
@@ -360,5 +366,94 @@ describe("authored projection — row identity across in-place updates", () => {
     expect(after).toBe(before); // reference-equal — row NOT remounted
     expect(markers(after)).toHaveLength(1);
     expect((markers(after)[0] as HTMLElement).textContent).toBe(MARKER);
+  });
+
+  it("a part-less user row that receives its AUTHORED text in place keeps the row and gains Copy and Retry", async () => {
+    const { container } = await mountRows({ u1: user("u1", []) });
+    const before = row(container, "u1");
+    expect(before).toBeTruthy();
+    // Nothing has arrived: no marker (the row is part-less, not injected-only)
+    // and nothing to copy or re-send.
+    expect(markers(before)).toHaveLength(0);
+    expect(copyCount(before)).toBe(0);
+    expect(retryCount(before)).toBe(0);
+
+    streamPart(SID, "u1", text("p", AUTHORED));
+    await flush();
+
+    const after = row(container, "u1");
+    expect(after).toBe(before); // reference-equal — row NOT remounted
+    expect(mdTexts(after)).toEqual([AUTHORED]);
+    expect(markers(after)).toHaveLength(0);
+    expect(copyCount(after)).toBe(1);
+    expect(retryCount(after)).toBe(1);
+  });
+
+  it("flagged part first, authored part second: the marker yields and Copy and Retry arrive, on the same row", async () => {
+    const { container } = await mountRows({ u1: user("u1", []) });
+    const before = row(container, "u1");
+    expect(before).toBeTruthy();
+
+    // The in-flight shape (design note, Limits): the flagged part is on the
+    // wire, the authored one is not yet. The row is injected-only.
+    streamPart(SID, "u1", flagged("c", NUDGE));
+    await flush();
+    const mid = row(container, "u1");
+    expect(mid).toBe(before); // reference-equal — row NOT remounted
+    expect(markers(mid)).toHaveLength(1);
+    expect((markers(mid)[0] as HTMLElement).textContent).toBe(MARKER);
+    expect(copyCount(mid)).toBe(0);
+    expect(retryCount(mid)).toBe(0);
+
+    // The authored part lands after it: one marker too many would be a lie
+    // about who typed the row, so the marker goes and both affordances arrive.
+    streamPart(SID, "u1", text("p", AUTHORED));
+    await flush();
+    const after = row(container, "u1");
+    expect(after).toBe(before); // reference-equal — row NOT remounted
+    expect(markers(after)).toHaveLength(0);
+    expect(mdTexts(after)).toEqual([AUTHORED]);
+    expect(after.textContent).not.toContain(NUDGE);
+    expect(copyCount(after)).toBe(1);
+    expect(retryCount(after)).toBe(1);
+  });
+
+  it("on the flagged-first row, Copy and Retry carry the authored text only", async () => {
+    const writes = installClipboardSpy();
+    const { container } = await mountRows({ u1: user("u1", []) });
+    streamPart(SID, "u1", flagged("c", NUDGE));
+    await flush();
+    streamPart(SID, "u1", text("p", AUTHORED));
+    await flush();
+    const r = row(container, "u1");
+
+    const btn = copyBtn(r)!;
+    fireEvent.pointerDown(btn);
+    fireEvent.click(btn);
+    expect(writes).toEqual([AUTHORED]);
+
+    try {
+      // The row's Retry runs the real resendText → sendText. jsdom has no
+      // IndexedDB, so the outbox gate blocks the admission before any POST;
+      // the prepared attempt's retained payload — recorded before that gate —
+      // is the text the row handed to resendText.
+      fireEvent.click(r.querySelector('button[aria-label="Retry"]') as HTMLButtonElement);
+      await waitFor(() => expect(sendActionsFor(SID)[0]?.stage).toBe("blocked"));
+      const attempts = sendActionsFor(SID);
+      expect(attempts).toHaveLength(1);
+      // The path the payload was read on: blocked by the absent storage, not
+      // admitted (an admitted attempt is finished and retains nothing).
+      expect(attempts[0].reason).toBe("storage-unavailable");
+      const payload = JSON.parse(JSON.stringify(attempts[0].payload));
+      expect(payload.text).toBe(AUTHORED);
+      expect(payload.tapText).toBe(AUTHORED);
+      expect(payload.attachments).toEqual([]);
+      expect(JSON.stringify(payload)).not.toContain(NUDGE);
+    } finally {
+      // Both are module singletons: drop the retained attempt and the armed
+      // storage-failure state so no later test in this file inherits them.
+      __resetSendActionStatusForTests();
+      __resetOutboxForTests();
+    }
   });
 });
