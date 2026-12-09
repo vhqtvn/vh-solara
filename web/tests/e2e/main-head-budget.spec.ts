@@ -404,12 +404,12 @@ async function insideViewport(page: Page, target: Locator, what: string) {
 // population of ENABLED, LAID-OUT buttons.
 //   { count }     — a literal, read off the component's source.
 //   { processes } — ManagedPanel.tsx, whose buttons follow SHARED LANE state:
-//                   trust is granted by managed.spec.ts (it sorts before this
-//                   file), so a full lane opens the panel already TRUSTED and
-//                   a solo run opens the trust card. The trust card presents 2
-//                   (approve + "Not now"); a trusted row presents Expand +
-//                   Logs + Start (stopped/failed) or Stop + Restart
-//                   (starting/ready/unhealthy). The fixture declares ONE
+//                   THIS file sorts before managed.spec.ts (Playwright orders spec
+//                   files by name), so a solo run and today's full lane both open
+//                   the trust card: 2 (approve + "Not now"). The trusted-row counts
+//                   cover any earlier spec that leaves the project trusted. A trusted
+//                   row presents Expand + Logs + Start (stopped/failed) or Stop +
+//                   Restart (starting/ready/unhealthy). The fixture declares ONE
 //                   process, so a trusted panel is exactly one row.
 type Population = { count: number } | { processes: true };
 type HitResult =
