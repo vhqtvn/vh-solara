@@ -12,7 +12,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import { markSessionIdle, openSession, setSelectedId, state } from "../../sync";
-import { msgTextOnly, msgTextWithThinking } from "../../lib/msgText";
+import { msgTextAuthored, msgTextOnly, msgTextWithThinking } from "../../lib/msgText";
 import { pushNotification } from "../../notify";
 
 export interface MessageActionsDeps {
@@ -46,10 +46,24 @@ export function createMessageActions(deps: MessageActionsDeps): MessageActions {
   // reasoning run in <think>…</think>). The tap-vs-hold classifier is in
   // ../../lib/copyHold (classifyHold, pure, unit-tested) — the single threshold
   // source of truth shared with the paste button.
-  const copyMessage = (m: any) => void navigator.clipboard?.writeText(msgTextOnly(m));
+  // Authored projection (docs/ai/chat-authored-projection.md): on a USER row
+  // the three text actions read the AUTHORED text only — a text part flagged
+  // `synthetic` on the wire was injected by OpenCode and is never copied or
+  // re-sent. The role read is STRICT (=== "user"): every other role,
+  // including an absent one during hydration, takes the legacy helpers
+  // (msgTextOnly / msgTextWithThinking) unchanged.
+  const isUserRow = (m: any): boolean => m?.info?.role === "user";
+  // A user row with no authored text (the marker row) issues NO clipboard
+  // write: the legacy call would write "" over whatever the clipboard holds.
+  const writeCopy = (m: any, text: string) => {
+    if (isUserRow(m) && text === "") return;
+    void navigator.clipboard?.writeText(text);
+  };
+  const copyMessage = (m: any) => writeCopy(m, isUserRow(m) ? msgTextAuthored(m) : msgTextOnly(m));
   const copyMessageWithThinking = (m: any) =>
-    void navigator.clipboard?.writeText(msgTextWithThinking(m));
-  const retry = (m: any) => void deps.resendText(msgTextOnly(m), deps.sessionId());
+    writeCopy(m, isUserRow(m) ? msgTextAuthored(m) : msgTextWithThinking(m));
+  const retry = (m: any) =>
+    void deps.resendText(isUserRow(m) ? msgTextAuthored(m) : msgTextOnly(m), deps.sessionId());
 
   // Inspect: tokens / cost / raw message JSON.
   const [inspectId, setInspectId] = createSignal<string | null>(null);

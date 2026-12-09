@@ -281,6 +281,11 @@ export interface Part {
   sessionID: string;
   messageID: string;
   type: string;
+  // Wire flag (opencode session schema, `synthetic?: boolean`): OpenCode
+  // injected this part (a prompt-input expansion, a reminder, the compaction
+  // nudge) — the operator did not type it. At opencode v1.18.14 every writer
+  // attaches it to USER-message text parts.
+  synthetic?: boolean;
   time?: { start?: number; end?: number };
   [k: string]: unknown;
 }

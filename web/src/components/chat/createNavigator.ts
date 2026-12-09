@@ -27,6 +27,7 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import type { MessageView } from "../../types";
 import { einkProfile } from "../../prefs";
+import { firstAuthoredText, showsSyntheticMarker, syntheticLabel } from "../../lib/msgText";
 
 export interface NavigatorDeps {
   // The full transcript (userTurns() filters to role === "user"). Defined after
@@ -52,7 +53,9 @@ export interface NavigatorDeps {
 export interface NavigatorController {
   // One dot per user turn, in transcript order.
   userTurns: Accessor<MessageView[]>;
-  // Dot label / preview text: first text part, ws-collapsed, sliced to 140.
+  // Dot label / preview text: the first AUTHORED text part, ws-collapsed,
+  // sliced to 140; a marker row carries its marker text; else "(message)"
+  // (docs/ai/chat-authored-projection.md).
   turnText: (m: any) => string;
   // Click-to-jump: scrollIntoView the turn's [data-mid] row.
   jumpToMsg: (id: string) => void;
@@ -76,11 +79,14 @@ export interface NavigatorController {
 
 export function createNavigator(deps: NavigatorDeps): NavigatorController {
   const userTurns = createMemo(() => deps.messages().filter((m: any) => m.info?.role === "user"));
-  const turnText = (m: any) => {
-    const pid = (m.partOrder || []).find((id: string) => m.parts[id]?.type === "text");
-    const t = (pid && m.parts[pid]?.text) || "";
-    return t.replace(/\s+/g, " ").trim().slice(0, 140) || "(message)";
-  };
+  // Authored projection (docs/ai/chat-authored-projection.md): the label is
+  // the turn's first AUTHORED text — a flagged (`synthetic`) text part was
+  // injected by OpenCode and is never a label. A turn that shows the marker
+  // (msgText.showsSyntheticMarker, the SAME predicate its row renders by) is
+  // labelled with the marker text, so the dot and the row agree; every other
+  // turn without authored text keeps "(message)".
+  const turnText = (m: any) =>
+    firstAuthoredText(m) || (showsSyntheticMarker(m) ? (syntheticLabel(m) as string) : "(message)");
   const jumpToMsg = (id: string) => {
     const el = deps.scrollEl()?.querySelector(`[data-mid="${deps.cssEsc(id)}"]`) as HTMLElement | null;
     if (!el) return;

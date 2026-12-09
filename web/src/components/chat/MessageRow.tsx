@@ -40,6 +40,7 @@ import { ActivityHead } from "../Part";
 import { agentLabel, costLabel, messageError, modelLabel, neverStartedNotice, roleLabel } from "./messageMeta";
 import { isMultiRow, type RunView } from "./assistantRun";
 import { classifyHold, shouldSkipAfterContextmenu } from "../../lib/copyHold";
+import { hasAuthoredText } from "../../lib/msgText";
 import { fmtTurnStats, turnStats } from "../../usage";
 import styles from "./MessageRow.module.css";
 
@@ -122,6 +123,12 @@ function MsgPerf(props: { m: MessageView }) {
 function MsgActions(props: {
   role: string;
   inline?: boolean;
+  // Authored projection (docs/ai/chat-authored-projection.md): when set, Retry
+  // renders only while this returns true. The head row passes
+  // hasAuthoredText(message): a user row with no authored text has nothing to
+  // re-send (resendText("") already refused it), so the button is not shown.
+  // Unset → the pre-projection predicate (any user row).
+  canRetry?: () => boolean;
   onCopyText: () => void;
   onCopyWithThinking: () => void;
   onToggleInspect: () => void;
@@ -228,7 +235,7 @@ function MsgActions(props: {
       <button type="button" data-tip="Fork from here" aria-label="Fork" onClick={() => props.onFork()}>
         <Icon name="fork" size={14} />
       </button>
-      <Show when={props.role === "user"}>
+      <Show when={props.role === "user" && (props.canRetry?.() ?? true)}>
         <button type="button" data-tip="Retry" aria-label="Retry" onClick={() => props.onRetry()}>
           <Icon name="retry" size={14} />
         </button>
@@ -277,6 +284,7 @@ export function MessageRow(props: MessageRowProps) {
           </Show>
           <MsgActions
             role={props.message.info.role}
+            canRetry={() => hasAuthoredText(props.message)}
             onCopyText={props.onCopyText}
             onCopyWithThinking={props.onCopyWithThinking}
             onToggleInspect={props.onToggleInspect}

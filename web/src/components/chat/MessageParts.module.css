@@ -30,3 +30,22 @@
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* The synthetic marker (authored projection —
+   docs/ai/chat-authored-projection.md): the one-line text that replaces a
+   USER row whose flagged (injected) text was its only content. It sits in
+   the same GPU-hot chat-scroll surface, so it is again layout, type and
+   selection properties only: a dim single line clipped with an ellipsis.
+   Nothing from the WebRender hot-pattern list (AGENTS.md web-perf rules,
+   ARG-11) — the ellipsis is plain overflow clipping. `user-select: none`
+   keeps a selection-copy of the transcript from picking the preview up; the
+   row's Copy button copies authored text only. The colour is an existing
+   token, so the e-ink themes re-pin it like every other dim label. */
+.syntheticMarker {
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-user-select: none;
+  user-select: none;
+}

@@ -50,6 +50,7 @@ import {
   type StepTail,
 } from "./assistantRun";
 import styles from "./MessageParts.module.css";
+import { showsSyntheticMarker, syntheticLabel } from "../../lib/msgText";
 
 export type RenderItem = { kind: "part"; part: any; key: string } | { kind: "activity"; parts: any[]; key: string };
 
@@ -285,6 +286,28 @@ export function MessageParts(props: {
     !!props.m.info.time?.completed &&
     !messageError(props.m.info) &&
     items().length === 0;
+  // Authored projection (docs/ai/chat-authored-projection.md). On a USER row a
+  // text part flagged `synthetic` on the wire was injected by OpenCode, not
+  // typed by the operator: it stays in the data (store, Inspect, export, fork)
+  // but is not rendered. The projection is a SEPARATE memo feeding only the
+  // render loop below — `items()` stays the unfiltered list, so the prose
+  // landmark, the first-activity lookup, the run counts and the partless guard
+  // above keep reading exactly what they read today. The role read is strict
+  // and the flag read is truthy, like the landmark's own read.
+  const visibleItems = createMemo(() =>
+    props.m.info.role === "user"
+      ? items().filter((it) => !(it.kind === "part" && it.part.type === "text" && it.part.synthetic))
+      : items(),
+  );
+  // The marker replaces a user row whose flagged text was its only VISIBLE
+  // content: a file chip, an activity member or any authored prose beside the
+  // flagged part means no marker. The predicate is message-level and shared
+  // with the navigator label (msgText.showsSyntheticMarker), so the dot and
+  // the row always agree. It reads the parts ALONE, so the role gate is
+  // applied here like the filter: an assistant or role-less row whose only
+  // text is flagged renders that text and never the marker above it.
+  const showSyntheticMarker = () =>
+    props.m.info.role === "user" && showsSyntheticMarker(props.m);
   return (
     <>
       <Show when={partless()}>
@@ -305,7 +328,15 @@ export function MessageParts(props: {
           </span>
         </div>
       </Show>
-      <For each={items()}>
+      {/* The synthetic marker: inert text, the row's only content. No
+          handlers, role, tabindex or title, and not aria-hidden — it IS what
+          the row has to say. Clipped to one line by its module rule. */}
+      <Show when={showSyntheticMarker()}>
+        <div class={styles.syntheticMarker} data-synthetic-marker="">
+          {syntheticLabel(props.m)}
+        </div>
+      </Show>
+      <For each={visibleItems()}>
         {(it) =>
           it.kind === "activity" ? (
             <ActivityGroup

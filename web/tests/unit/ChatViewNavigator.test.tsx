@@ -177,6 +177,7 @@ import { setEinkProfile } from "../../src/prefs";
 // already-loaded cache, so it leaks across tests and flips maybeRestore onto its
 // anchor branch. clearReadAnchor(SID) in beforeEach wipes it for a clean restore.
 import { clearReadAnchor } from "../../src/lib/scroll";
+import { SYNTHETIC_MARKER_PREFIX } from "../../src/lib/msgText";
 
 const SID = "s1";
 
@@ -210,6 +211,44 @@ function seedConversation(n: number): void {
   setState("messagesDelivered", SID, true);
 }
 
+// Authored projection (docs/ai/chat-authored-projection.md): user turns that
+// carry flagged (`synthetic: true`) text parts, the way OpenCode writes them
+// (prompt-input expansions, reminders, the compaction nudge). u0 is mixed
+// (authored, then flagged); u1 is injected-only; u2 is mixed (flagged, then
+// authored); u3 is a file chip plus a flagged text. Each is followed by a
+// partless assistant turn, as in seedConversation (which stays alone).
+const AUTHORED_NUDGE = "Continue if you have next steps.";
+const AUTHORED_MARKER = `${SYNTHETIC_MARKER_PREFIX} · ${AUTHORED_NUDGE}`;
+function seedAuthoredConversation(): void {
+  const order: string[] = [];
+  const byId: Record<string, any> = {};
+  const turn = (i: number, parts: any[]) => {
+    const uid = `u${i}`;
+    const aid = `a${i}`;
+    order.push(uid, aid);
+    byId[uid] = {
+      id: uid,
+      info: { role: "user", time: { created: 1000 + i, completed: 2000 + i } },
+      partOrder: parts.map((p) => p.id),
+      parts: Object.fromEntries(parts.map((p) => [p.id, p])),
+    };
+    byId[aid] = {
+      id: aid,
+      info: { role: "assistant", time: { created: 3000 + i, completed: 4000 + i } },
+      partOrder: [],
+      parts: {},
+    };
+  };
+  const text = (id: string, body: string, extra: Record<string, any> = {}) => ({ id, type: "text", text: body, ...extra });
+  const reminder = (id: string) => text(id, "<system-reminder>read the plan</system-reminder>", { synthetic: true });
+  turn(0, [text("p0", "Summarize the risks"), reminder("p1")]);
+  turn(1, [text("p0", AUTHORED_NUDGE, { synthetic: true })]);
+  turn(2, [reminder("p0"), text("p1", "Ship the fix")]);
+  turn(3, [{ id: "p0", type: "file", mime: "text/plain", filename: "notes.txt" }, text("p1", "A reminder", { synthetic: true })]);
+  setState("messages", SID, { order, byId });
+  setState("messagesDelivered", SID, true);
+}
+
 const SH = 1000; // scrollHeight (tall content)
 const PORT = 400; // clientHeight (modest viewport)
 
@@ -218,9 +257,12 @@ const PORT = 400; // clientHeight (modest viewport)
 // (scrollTop=SH). measureNavCap() runs in scrollEl onMount during the first
 // flushMicro with jsdom clientHeight=0, so navCap()=5 deterministically
 // (max(5, floor((0-48)/9)) = 5) — this is the capacity Test 3 relies on.
-async function mountNav(n: number) {
+async function mountNav(n: number | (() => void)) {
   const { container } = render(() => <ChatView sessionId={SID} />);
-  seedConversation(n);
+  // `n` is a turn count (seedConversation) or, for the authored-projection
+  // tests, a caller-supplied seed function.
+  if (typeof n === "function") n();
+  else seedConversation(n);
   await flushMicro(); // onMount effects register + run (measureNavCap -> navCap=5)
   const scroll = () => container.querySelector(".chat-scroll") as HTMLDivElement;
   expect(scroll()).toBeTruthy();
@@ -515,5 +557,63 @@ describe("ChatView navigator (characterization)", () => {
     await flushMicro();
     expect(activeDot()).toBeTruthy();
     expect((activeDot() as HTMLElement).getAttribute("aria-label")).toBe("Turn 1");
+  });
+
+  // ── Authored projection (docs/ai/chat-authored-projection.md) ───────────
+  it("authored projection: a dot is labelled with the first AUTHORED text; an injected-only turn carries its marker text", async () => {
+    // The label is no longer the first TEXT part: a flagged (`synthetic`)
+    // part is stepped over, and a turn with no authored text is labelled with
+    // the marker text its row shows (the dot and the row agree).
+    const { container } = await mountNav(seedAuthoredConversation);
+
+    const labels = () =>
+      ([...container.querySelectorAll(".chat-nav-dot")] as HTMLButtonElement[]).map((d) => d.getAttribute("aria-label"));
+    // One dot per user turn, exactly as before: the dot COUNT is the role
+    // filter's, never the projection's.
+    expect(labels().length).toBe(4);
+    expect(labels()).toEqual([
+      "Summarize the risks", // u0 mixed: authored first, flagged after
+      AUTHORED_MARKER, // u1 injected-only
+      "Ship the fix", // u2 mixed: flagged first, authored after
+      "(message)", // u3 file chip + flagged text: no marker on this row, so no marker text on its dot
+    ]);
+  });
+
+  it("authored projection: clicking the injected-only turn's dot reaches that turn's row", async () => {
+    const { container, scroll } = await mountNav(seedAuthoredConversation);
+    const target = scroll().querySelector('[data-mid="u1"]') as HTMLElement;
+    expect(target).toBeTruthy();
+    const spy = vi.fn();
+    target.scrollIntoView = spy as typeof target.scrollIntoView;
+
+    const dot = ([...container.querySelectorAll(".chat-nav-dot")] as HTMLButtonElement[]).find(
+      (d) => d.getAttribute("aria-label") === AUTHORED_MARKER,
+    );
+    expect(dot).toBeTruthy();
+    fireEvent.click(dot!);
+
+    // Same jump as every other dot (smooth + start): the row, its id and its
+    // jump target survive the projection.
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+
+  it("authored projection: the row's marker and its dot carry the same text, and only that row shows a marker", async () => {
+    // Row render (MessageParts) and dot label (createNavigator) are two
+    // readers of one predicate (msgText.showsSyntheticMarker): the operator
+    // never sees a marker without its dot, or a marker text on a plain row.
+    const { container } = await mountNav(seedAuthoredConversation);
+
+    const all = [...container.querySelectorAll("[data-synthetic-marker]")];
+    expect(all).toHaveLength(1);
+    const marker = all[0] as HTMLElement;
+    expect(marker.closest('[data-mid="u1"]')).toBeTruthy();
+    expect(marker.textContent).toBe(AUTHORED_MARKER);
+
+    const labelled = ([...container.querySelectorAll(".chat-nav-dot")] as HTMLButtonElement[]).filter(
+      (d) => d.getAttribute("aria-label") === marker.textContent,
+    );
+    expect(labelled).toHaveLength(1);
+    expect(labelled[0].getAttribute("aria-label")).toBe(AUTHORED_MARKER);
   });
 });
