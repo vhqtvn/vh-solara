@@ -1,16 +1,21 @@
-// Pure text-extraction helpers for the per-message Copy button (ChatView.tsx)
-// and the Retry action. Kept in a leaf module with no store/component imports so
-// unit tests can import them without pulling in the Solid runtime — same
-// leaf-module rationale as toolLabel.ts.
+// Pure text-extraction helpers for the per-message Copy button and the Retry
+// action (both reach them through chat/createMessageActions) and for the
+// navigator's dot label (chat/createNavigator). Kept in a leaf module with no
+// store/component imports so unit tests can import them without pulling in the
+// Solid runtime — same leaf-module rationale as toolLabel.ts.
 //
-// The Copy button is split:
-//   - left-click  -> msgTextOnly          (text parts only, NO thinking)
-//   - right-click -> msgTextWithThinking  (text parts + reasoning, each
-//                                          contiguous reasoning run wrapped in
-//                                          a single <think>…</think>)
-// Retry reuses msgTextOnly: retry re-sends as a user prompt, so thinking must
-// never be included. For a message with no reasoning parts, msgTextOnly is
-// byte-identical to the old text+reasoning join, so Retry is unchanged.
+// Two helpers serve every row that is NOT a user row:
+//   - msgTextOnly          text parts only, NO thinking — the tap-Copy payload
+//                          and the Retry payload
+//   - msgTextWithThinking  text parts + reasoning, each contiguous reasoning
+//                          run wrapped in a single <think>…</think> — the
+//                          hold / right-click Copy payload
+// Retry never includes thinking: it re-sends as a user prompt. For a message
+// with no reasoning parts msgTextOnly is byte-identical to the old
+// text+reasoning join.
+//
+// On a USER row all three actions read the AUTHORED projection instead — see
+// the authored-projection section at the bottom of this file.
 
 // The slice of a message we read. Mirrors the shape ChatView's old msgText took,
 // decoupled from the full MessageView type so this leaf stays independent.
@@ -23,8 +28,8 @@ interface MessageLike {
 
 // Concatenate ONLY the message's text parts (NO reasoning/thinking), in
 // partOrder, joined with "\n". For a message with no reasoning parts the output
-// is byte-identical to the legacy text+reasoning join — this is what Retry and
-// left-click Copy use.
+// is byte-identical to the legacy text+reasoning join — this is what tap-Copy
+// and Retry use on every non-user row (a user row reads msgTextAuthored).
 export function msgTextOnly(m: MessageLike): string {
   return (m.partOrder || [])
     .map((pid) => m.parts?.[pid])
@@ -39,7 +44,8 @@ export function msgTextOnly(m: MessageLike): string {
 // parts stay unwrapped. A lone reasoning part gets its own wrapper; a run of
 // consecutive reasoning parts share one wrapper around the "\n"-joined text.
 // Any non-text/non-reasoning part (e.g. a tool-use part) breaks a reasoning run
-// and is itself dropped (it carries no copyable text).
+// and is itself dropped (it carries no copyable text). This is the hold /
+// right-click Copy payload on every non-user row.
 export function msgTextWithThinking(m: MessageLike): string {
   const out: string[] = [];
   let thinkBuf: string[] = [];
@@ -75,8 +81,10 @@ export function msgTextWithThinking(m: MessageLike): string {
  *  decision (2026-12-09): "Not typed by you", chosen by a weighted rubric,
  *  narrowly over "Added by OpenCode"; "Auto-injected message" was built first
  *  and set aside for its cost at phone width. The row's head still reads "You":
- *  it names the recorded role. Tests and the frame probe import this constant
- *  and never repeat the literal. */
+ *  it names the recorded role. The unit tests import this constant and never
+ *  repeat the literal; the seed-gated e2e spec
+ *  (web/tests/e2e/authored-projection.spec.ts) does not import from src/ — it
+ *  asserts that the navigator dot carries the same text as the row's marker. */
 export const SYNTHETIC_MARKER_PREFIX = "Not typed by you";
 
 // A text part with a TRUTHY `synthetic` flag — the same read the prose
@@ -86,7 +94,7 @@ const hasProse = (text: unknown): boolean => typeof text === "string" && text.tr
 
 // Concatenate the message's AUTHORED text parts (text parts that are not
 // flagged), in partOrder, joined with "\n". Byte-equal to msgTextOnly when
-// nothing is flagged — this is what Copy and Retry use on user rows.
+// nothing is flagged — this is what all three text actions use on user rows.
 export function msgTextAuthored(m: MessageLike): string {
   return (m.partOrder || [])
     .map((pid) => m.parts?.[pid])
@@ -96,7 +104,8 @@ export function msgTextAuthored(m: MessageLike): string {
     .trim();
 }
 
-// Whether the row has any authored text. Gates the per-row Retry affordance.
+// Whether the row has any authored text. Gates the per-row Copy and Retry
+// affordances (MessageRow's MsgActions.canCopy / canRetry).
 export function hasAuthoredText(m: MessageLike): boolean {
   return msgTextAuthored(m) !== "";
 }

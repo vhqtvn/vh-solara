@@ -284,7 +284,12 @@ export interface Part {
   // Wire flag (opencode session schema, `synthetic?: boolean`): OpenCode
   // injected this part (a prompt-input expansion, a reminder, the compaction
   // nudge) — the operator did not type it. At opencode v1.18.14 every writer
-  // attaches it to USER-message text parts.
+  // attaches it to parts of USER messages: 26 sites to text parts, and one to
+  // the Read tool's attachment FILE parts (`session/prompt.ts`, the
+  // `result.attachments` spread of the file-part expansion, :877-886). The
+  // schema declares the field on `TextPart` only, but that flagged file part
+  // still arrives on the wire with the key — hence the flag on this generic
+  // `Part`. No assistant-side writer sets it at that version.
   synthetic?: boolean;
   time?: { start?: number; end?: number };
   [k: string]: unknown;

@@ -18,8 +18,9 @@
 //     filter);
 //   - row identity: ids, order and the `.msg` → `.chat-content` parent
 //     contract are untouched, and an in-place part update keeps the row;
-//   - actions: Copy (tap and hold) writes authored text only; Retry is
-//     offered only when there is authored text to re-send.
+//   - actions: Copy (tap and hold) writes authored text only; Copy and Retry
+//     are OFFERED only on user rows that have authored text (a marker row has
+//     neither button); the user-row Copy label does not promise reasoning.
 //
 // Messages and parts are built as LOCAL literals (the harness `mkUser` is
 // part-less and its `mkTextPart` takes no extra field): the harness itself is
@@ -95,6 +96,7 @@ const mdTexts = (el: Element) => [...el.querySelectorAll(".md")].map((n) => (n.t
 const markers = (el: Element | Document) => [...el.querySelectorAll("[data-synthetic-marker]")];
 const retryCount = (el: Element) => el.querySelectorAll('button[aria-label="Retry"]').length;
 const copyBtn = (el: Element) => el.querySelector("button.msg-copy") as HTMLButtonElement | null;
+const copyCount = (el: Element) => el.querySelectorAll("button.msg-copy").length;
 
 beforeEach(() => {
   setupRowGlobals();
@@ -262,16 +264,40 @@ describe("authored projection — Copy and Retry use authored text only", () => 
     expect(writes).toEqual([AUTHORED, AUTHORED]);
   });
 
-  it("neither Copy path writes anything on the injected-only row", async () => {
+  it("the injected-only row offers NO Copy button: there is no authored text to copy", async () => {
     const writes = installClipboardSpy();
     const { container } = await mountRows({ u2: INJECTED_ONLY });
-    const btn = copyBtn(row(container, "u2"))!;
-    expect(btn).toBeTruthy();
-
-    fireEvent.pointerDown(btn);
-    fireEvent.click(btn);
-    fireEvent.contextMenu(btn);
+    const r = row(container, "u2");
+    // The affordance is gone, not merely inert: a button that stayed enabled
+    // and silently wrote nothing read as a broken Copy.
+    expect(copyBtn(r)).toBeNull();
+    // The rest of the row's action cluster is untouched.
+    expect(r.querySelector('button[aria-label="Inspect"]')).toBeTruthy();
+    expect(r.querySelector('button[aria-label="Fork"]')).toBeTruthy();
+    // The controller guard behind the button stays pinned at its own seam
+    // (createMessageActionsText.test.ts): a user row with no authored text
+    // issues no clipboard write on either Copy path.
     expect(writes).toEqual([]);
+  });
+
+  it("Copy is offered exactly on user rows that have authored text to copy; assistant rows keep theirs", async () => {
+    const { container } = await mountRows({
+      m: user("m", [text("p", AUTHORED), file("f"), flagged("r", EXPANSION)]),
+      i: user("i", [flagged("c", NUDGE)]),
+      f: user("f", [file("p")]),
+      n: user("n", []),
+      b: user("b", [text("p", "   ")]),
+      a: ANSWER("a", "m"),
+      // An assistant row with NO text part at all (reasoning only): the gate
+      // is scoped to user rows, not to "has text", so Copy stays.
+      t: mkAssistant("t", ["r1"], { r1: { id: "r1", type: "reasoning", text: "thinking" } }),
+    });
+    for (const id of ["m", "i", "f", "n", "b", "a", "t"]) expect(row(container, id), id).toBeTruthy();
+    expect(copyCount(row(container, "m"))).toBe(1);
+    // The same predicate as the Retry gate (msgText.hasAuthoredText): the
+    // injected-only, file-only, part-less and blank rows have nothing to copy.
+    for (const id of ["i", "f", "n", "b"]) expect(copyCount(row(container, id)), id).toBe(0);
+    for (const id of ["a", "t"]) expect(copyCount(row(container, id)), id).toBe(1);
   });
 
   it("Retry is offered exactly on user rows that have authored text to re-send", async () => {
@@ -286,8 +312,23 @@ describe("authored projection — Copy and Retry use authored text only", () => 
     for (const id of ["m", "i", "f", "n", "b", "a"]) expect(row(container, id), id).toBeTruthy();
     expect(retryCount(row(container, "m"))).toBe(1);
     // File-only, part-less and blank rows lose a Retry that could only ever
-    // re-send an empty prompt (resendText("") already refused it).
+    // re-send an empty prompt (sendText's admission guard already refused it).
     for (const id of ["i", "f", "n", "b", "a"]) expect(retryCount(row(container, id)), id).toBe(0);
+  });
+
+  it("the Copy label on a user row does not promise reasoning; an assistant row keeps the gesture hint", async () => {
+    // Every Copy path on a user row — tap, hold, right-click — writes the
+    // same authored text (createMessageActions), so a hold/right-click hint
+    // there would promise something the button never does.
+    const { container } = await mountRows({ u1: MIXED, a1: ANSWER("a1", "u1") });
+    const userBtn = copyBtn(row(container, "u1"))!;
+    expect(userBtn.getAttribute("data-tip")).toBe("Copy message");
+    expect(userBtn.getAttribute("aria-label")).toBe("Copy message");
+    // On an assistant row the hint is accurate: a tap copies the text, a
+    // hold or right-click includes the reasoning.
+    const asstBtn = copyBtn(row(container, "a1"))!;
+    expect(asstBtn.getAttribute("data-tip")).toBe("Copy · hold or right-click for thinking");
+    expect(asstBtn.getAttribute("aria-label")).toBe("Copy message text; hold or right-click to include reasoning");
   });
 });
 

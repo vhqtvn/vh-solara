@@ -114,6 +114,8 @@ function MsgPerf(props: { m: MessageView }) {
 // standalone / head row, or inline after the parts of a continuation row
 // (`inline`). The DOM (`div.msg-actions > button.msg-copy …`) is identical in
 // both placements, so the copy-gesture contract is unchanged.
+// On a USER row Copy and Retry are offered only while the row has authored
+// text (`canCopy` / `canRetry`, both fed by msgText.hasAuthoredText).
 //
 // SolidJS no-rerender note: SolidJS is NOT React — this component function
 // runs ONCE per row at mount, so the gesture `let`s persist for the row's
@@ -126,9 +128,18 @@ function MsgActions(props: {
   // Authored projection (docs/ai/chat-authored-projection.md): when set, Retry
   // renders only while this returns true. The head row passes
   // hasAuthoredText(message): a user row with no authored text has nothing to
-  // re-send (resendText("") already refused it), so the button is not shown.
-  // Unset → the pre-projection predicate (any user row).
+  // re-send (sendText's admission guard already refused the empty send), so
+  // the button is not shown. Unset → the pre-projection predicate (any user row).
   canRetry?: () => boolean;
+  // The same gate for Copy. The head row passes the same predicate
+  // (hasAuthoredText): a user row with no authored text has nothing to copy —
+  // createMessageActions already refuses the empty clipboard write — so the
+  // button is not offered rather than left enabled and silently inert. Unlike
+  // Retry the gate is ROLE-SCOPED here, because Copy exists on every role: it
+  // applies to user rows only, and every other row renders Copy exactly as
+  // before, text or not (assistant rows are unchanged).
+  // Unset → always shown.
+  canCopy?: () => boolean;
   onCopyText: () => void;
   onCopyWithThinking: () => void;
   onToggleInspect: () => void;
@@ -163,72 +174,83 @@ function MsgActions(props: {
   // keeps state clean.
   let copyDownAt = 0;
   let thinkingJustCopied = false;
+  // The Copy label follows the role. On a USER row every Copy path — tap,
+  // hold, right-click — writes the same authored text
+  // (createMessageActions.copyMessage / copyMessageWithThinking), so the
+  // gesture hint would promise reasoning the button never copies. Every
+  // other row keeps the hint: there a tap copies the text and a hold or a
+  // right-click includes the reasoning.
+  const copyTip = () => (props.role === "user" ? "Copy message" : "Copy · hold or right-click for thinking");
+  const copyLabel = () =>
+    props.role === "user" ? "Copy message" : "Copy message text; hold or right-click to include reasoning";
   return (
     <div class="msg-actions" classList={{ [styles.contActions]: !!props.inline }}>
-      <button
-        type="button"
-        class="msg-copy"
-        data-tip="Copy · hold or right-click for thinking"
-        aria-label="Copy message text; hold or right-click to include reasoning"
-        onPointerDown={() => {
-          // Fresh gesture: record the press time (mouse-hold and
-          // touch-hold unified via Pointer Events, same reasoning
-          // as the paste button) and clear the contextmenu-dedupe
-          // flag for a new cycle.
-          copyDownAt = Date.now();
-          thinkingJustCopied = false;
-        }}
-        onClick={() => {
-          const cls = classifyHold(copyDownAt, Date.now());
-          // Reset AFTER classifyHold consumed the value — closes
-          // the narrow residual "pointer-press then immediate
-          // Enter on the same focused button without focus
-          // moving away" hole (see the SolidJS no-rerender note
-          // above). Safe because classifyHold already read the
-          // value; the next pointerdown of a fresh gesture will
-          // set it again.
-          copyDownAt = 0;
-          if (cls === "hold") {
-            // Android-Chrome touch long-press synthesizes a click
-            // AFTER the contextmenu that already copied thinking;
-            // skip the duplicate. Mouse-hold and iOS (no touch
-            // contextmenu) copy thinking here.
-            if (shouldSkipAfterContextmenu(thinkingJustCopied, cls)) {
-              thinkingJustCopied = false;
-              return;
+      <Show when={props.role !== "user" || (props.canCopy?.() ?? true)}>
+        <button
+          type="button"
+          class="msg-copy"
+          data-tip={copyTip()}
+          aria-label={copyLabel()}
+          onPointerDown={() => {
+            // Fresh gesture: record the press time (mouse-hold and
+            // touch-hold unified via Pointer Events, same reasoning
+            // as the paste button) and clear the contextmenu-dedupe
+            // flag for a new cycle.
+            copyDownAt = Date.now();
+            thinkingJustCopied = false;
+          }}
+          onClick={() => {
+            const cls = classifyHold(copyDownAt, Date.now());
+            // Reset AFTER classifyHold consumed the value — closes
+            // the narrow residual "pointer-press then immediate
+            // Enter on the same focused button without focus
+            // moving away" hole (see the SolidJS no-rerender note
+            // above). Safe because classifyHold already read the
+            // value; the next pointerdown of a fresh gesture will
+            // set it again.
+            copyDownAt = 0;
+            if (cls === "hold") {
+              // Android-Chrome touch long-press synthesizes a click
+              // AFTER the contextmenu that already copied thinking;
+              // skip the duplicate. Mouse-hold and iOS (no touch
+              // contextmenu) copy thinking here.
+              if (shouldSkipAfterContextmenu(thinkingJustCopied, cls)) {
+                thinkingJustCopied = false;
+                return;
+              }
+              props.onCopyWithThinking();
+            } else {
+              props.onCopyText();
             }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            // Flag that thinking was already copied so the
+            // synthesized click in the same touch long-press
+            // gesture is deduped (deterministic: contextmenu is
+            // guaranteed to precede the click).
+            thinkingJustCopied = true;
             props.onCopyWithThinking();
-          } else {
-            props.onCopyText();
-          }
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          // Flag that thinking was already copied so the
-          // synthesized click in the same touch long-press
-          // gesture is deduped (deterministic: contextmenu is
-          // guaranteed to precede the click).
-          thinkingJustCopied = true;
-          props.onCopyWithThinking();
-        }}
-        onBlur={() => {
-          // Focus leaving the button = gesture context ended.
-          // Return the per-row closure to its initial state so
-          // the NEXT keyboard activation (Enter/Space on this
-          // focused Copy button) classifies as "tap" (text-only)
-          // instead of misclassifying from a stale pointer
-          // timestamp. See the SolidJS no-rerender note above
-          // the per-row classifier. Resetting copyDownAt alone
-          // is sufficient for keyboard parity (a downAt===0
-          // classifyHold result is "tap", which bypasses
-          // shouldSkipAfterContextmenu entirely); we reset
-          // thinkingJustCopied too for cleanliness/symmetry.
-          copyDownAt = 0;
-          thinkingJustCopied = false;
-        }}
-      >
-        <Icon name="copy" size={14} />
-      </button>
+          }}
+          onBlur={() => {
+            // Focus leaving the button = gesture context ended.
+            // Return the per-row closure to its initial state so
+            // the NEXT keyboard activation (Enter/Space on this
+            // focused Copy button) classifies as "tap" (text-only)
+            // instead of misclassifying from a stale pointer
+            // timestamp. See the SolidJS no-rerender note above
+            // the per-row classifier. Resetting copyDownAt alone
+            // is sufficient for keyboard parity (a downAt===0
+            // classifyHold result is "tap", which bypasses
+            // shouldSkipAfterContextmenu entirely); we reset
+            // thinkingJustCopied too for cleanliness/symmetry.
+            copyDownAt = 0;
+            thinkingJustCopied = false;
+          }}
+        >
+          <Icon name="copy" size={14} />
+        </button>
+      </Show>
       <button type="button" data-tip="Inspect" aria-label="Inspect" onClick={() => props.onToggleInspect()}>
         <Icon name="info" size={14} />
       </button>
@@ -285,6 +307,7 @@ export function MessageRow(props: MessageRowProps) {
           <MsgActions
             role={props.message.info.role}
             canRetry={() => hasAuthoredText(props.message)}
+            canCopy={() => hasAuthoredText(props.message)}
             onCopyText={props.onCopyText}
             onCopyWithThinking={props.onCopyWithThinking}
             onToggleInspect={props.onToggleInspect}
@@ -328,7 +351,10 @@ export function MessageRow(props: MessageRowProps) {
         </div>
       </Show>
       {/* A continuation row's own per-message actions, inline at the end of
-          its round (right-aligned; same hover / touch affordance). */}
+          its round (right-aligned; same hover / touch affordance).
+          Invariant: a continuation row is always an ASSISTANT row
+          (assistantRun.isRunEligible), so neither gate accessor is needed
+          here — both Copy and Retry's are user-row scoped. */}
       <Show when={isContinuation()}>
         <MsgActions
           role={props.message.info.role}

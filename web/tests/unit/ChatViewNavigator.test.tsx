@@ -1,32 +1,37 @@
 // @vitest-environment jsdom
 //
 // Navigator characterization (P1-WEB-0xx): pins the behavior of the right-edge
-// user-turn jump strip in ChatView (~ChatView.tsx L242-293 logic + L1537-1581
-// JSX) BEFORE it is extracted into `<ChatNavigator>` + `createNavigator()`.
-// These are characterization tests: they mount the REAL ChatView and assert the
-// navigator's observable invariants so a future extraction that silently
-// changes behavior is caught.
+// user-turn jump strip. The logic lives in createNavigator
+// (src/components/chat/createNavigator.ts) and the JSX in <ChatNavigator>
+// (chat/ChatNavigator.tsx); both are reached here only through ChatView, which
+// was the original home of both. These are characterization tests: they mount
+// the REAL ChatView and assert the navigator's observable invariants so a
+// later change that silently changes behavior is caught.
 //
-// Navigator concern under test (lines re-derived from current ChatView.tsx):
-//   - userTurns()         L242  messages().filter(role === "user")
-//   - turnText(m)         L243  first text-part text, ws-collapsed, slice 140
-//   - jumpToMsg(id)       L249  scrollEl.querySelector([data-mid=id])
+// Navigator concern under test (by symbol — the line numbers this header once
+// cited moved with the extraction):
+//   - userTurns()         messages().filter(role === "user")
+//   - turnText(m)         the FIRST AUTHORED text part — a flagged `synthetic`
+//                         part is stepped over — ws-collapsed, slice 140; the
+//                         marker text on a turn that shows the marker; else
+//                         "(message)" (docs/ai/chat-authored-projection.md)
+//   - jumpToMsg(id)       scrollEl.querySelector([data-mid=id])
 //                               .scrollIntoView({behavior:"smooth",block:"start"})
-//   - activeTurn signal   L254  "" until updateActiveTurn runs
-//   - navPreview signal   L255  {text,y}|null — HOVER/FOCUS lifecycle only
-//   - updateActiveTurn()  L257  cTop=scrollEl.rect.top; for each turn in order,
+//   - activeTurn signal   "" until updateActiveTurn runs
+//   - navPreview signal   {text,y}|null — HOVER/FOCUS lifecycle only
+//   - updateActiveTurn()  cTop=scrollEl.rect.top; for each turn in order,
 //                               if el.rect.top - cTop <= 8 → active=el.id else
 //                               break; setActiveTurn(active)
-//   - scheduleActiveTurn  L272  rAF-COALESCED: if(!navRaf) navRaf=rAF(update)
-//   - navCap / measureNavCap L277  init 15; usable=clientHeight-48;
+//   - scheduleActiveTurn  rAF-COALESCED: if(!navRaf) navRaf=rAF(update)
+//   - navCap / measureNavCap init 15; usable=clientHeight-48;
 //                               setNavCap(max(5,floor(usable/9)))
-//   - navWindow memo      L285  cap=max(3,min(navCap,N)); center on activeTurn
-//   - render gate (JSX)   L1537 <Show when={isDesktop() && userTurns().length>1}>
+//   - navWindow memo      cap=max(3,min(navCap,N)); center on activeTurn
+//   - render gate (JSX)   <Show when={isDesktop() && userTurns().length>1}>
 //
 // NOTE on navPreview: the task brief's "navPreview clears after jump" does NOT
 // match the real code — onClick calls jumpToMsg only and never touches
 // navPreview. navPreview is set on mouseenter/focus and cleared on
-// mouseleave/blur (L1559-1562). These tests characterize the REAL lifecycle.
+// mouseleave/blur. These tests characterize the REAL lifecycle.
 //
 // Fixture pattern mirrors ChatViewScrollResize.test.tsx (jsdom + controllable
 // ResizeObserver / scroll geometry / requestAnimationFrame + setState seeding).

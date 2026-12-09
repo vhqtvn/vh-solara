@@ -6,7 +6,11 @@
 //
 // The factory owns the navigator's reactive state + scheduling discipline:
 //   - userTurns():  the user-role subset of the transcript (one dot each)
-//   - turnText(m):  the dot's tooltip / preview-bubble label (first text part)
+//   - turnText(m):  the dot's tooltip / preview-bubble label — the first
+//                     AUTHORED text part (a flagged `synthetic` part is stepped
+//                     over), ws-collapsed and cut at 140; the marker text on a
+//                     turn that shows the marker; else "(message)"
+//                     (docs/ai/chat-authored-projection.md)
 //   - jumpToMsg(id):  scrollIntoView the [data-mid=id] row (click-to-jump;
 //                     instant under the e-ink display profile, smooth otherwise)
 //   - activeTurn:   the user turn currently at the top of the viewport
@@ -18,11 +22,15 @@
 //   - measureNavCap(): recompute capacity from scrollEl.clientHeight — ChatView's
 //     scrollEl ResizeObserver + onMount call this.
 //
-// Behavior-preserving extraction: bodies moved verbatim from ChatView, only
-// `scrollEl` → `deps.scrollEl()` and `cssEsc` → `deps.cssEsc()` accessor
-// threading. cssEsc is shared with ChatView's own [data-mid] scroll/anchor
-// logic, so it stays owned by ChatView and is injected here (single source of
-// truth — see rule #5 of the navigator extraction brief).
+// The extraction moved the bodies from ChatView with only `scrollEl` →
+// `deps.scrollEl()` and `cssEsc` → `deps.cssEsc()` accessor threading, but the
+// file is no longer a verbatim copy: the e-ink profile slices changed
+// `jumpToMsg` (an instant jump under the profile, plus the `onInstantJump`
+// seam), and the authored projection changed the label — `turnText` no longer
+// reads the first text part unconditionally (see its comment below). cssEsc is
+// shared with ChatView's own [data-mid] scroll/anchor logic, so it stays owned
+// by ChatView and is injected here (single source of truth — see rule #5 of
+// the navigator extraction brief).
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import type { MessageView } from "../../types";

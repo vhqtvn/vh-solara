@@ -7,8 +7,11 @@
 // clipboard/fetch/revert operations. These are mostly pure fetch/clipboard ops;
 // undo/redo are injected into createSend at the composition root (consumed
 // lazily at send-time for "/undo" "/redo"), and retry closes over resendText
-// from the send controller. Behavior-preserving extraction: bodies moved
-// verbatim from ChatView, only `props.sessionId` → `deps.sessionId()`.
+// from the send controller. The extraction moved the bodies from ChatView
+// with only `props.sessionId` → `deps.sessionId()`; later commits changed some
+// of them — the fork guard, and, for the Copy and Retry payloads on user rows,
+// the authored projection (see isUserRow below). Which buttons a row offers is
+// not decided here — that is MessageRow's MsgActions (canCopy / canRetry).
 
 import { createSignal, type Accessor } from "solid-js";
 import { markSessionIdle, openSession, setSelectedId, state } from "../../sync";
@@ -39,22 +42,25 @@ export interface MessageActions {
 
 export function createMessageActions(deps: MessageActionsDeps): MessageActions {
   // Copy / Retry text extraction lives in ../../lib/msgText (pure, unit-tested).
-  // Retry uses msgTextOnly (thinking is never valid to re-send as a user
-  // prompt). Copy has THREE coexisting paths: a tap (elapsed < HOLD_THRESHOLD_MS)
-  // copies text-only (msgTextOnly); a long-press (elapsed >= HOLD_THRESHOLD_MS)
-  // and a right-click both copy msgTextWithThinking (wraps each contiguous
-  // reasoning run in <think>…</think>). The tap-vs-hold classifier is in
-  // ../../lib/copyHold (classifyHold, pure, unit-tested) — the single threshold
-  // source of truth shared with the paste button.
-  // Authored projection (docs/ai/chat-authored-projection.md): on a USER row
-  // the three text actions read the AUTHORED text only — a text part flagged
-  // `synthetic` on the wire was injected by OpenCode and is never copied or
-  // re-sent. The role read is STRICT (=== "user"): every other role,
-  // including an absent one during hydration, takes the legacy helpers
-  // (msgTextOnly / msgTextWithThinking) unchanged.
+  // Which helper an action reads depends on the row's role (isUserRow below):
+  //   - a USER row: all three actions read msgTextAuthored — a text part
+  //     flagged `synthetic` on the wire was injected by OpenCode and is never
+  //     copied or re-sent (docs/ai/chat-authored-projection.md). So on a user
+  //     row a tap, a hold and a right-click all copy the SAME text.
+  //   - every other role, including an absent one during hydration (the role
+  //     read is STRICT, === "user"): the legacy helpers, unchanged. Retry and
+  //     a tap (elapsed < HOLD_THRESHOLD_MS) copy msgTextOnly — thinking is
+  //     never valid to re-send as a user prompt; a long-press (elapsed >=
+  //     HOLD_THRESHOLD_MS) and a right-click copy msgTextWithThinking (each
+  //     contiguous reasoning run wrapped in <think>…</think>).
+  // The tap-vs-hold classifier is in ../../lib/copyHold (classifyHold, pure,
+  // unit-tested) — the single threshold source of truth shared with the paste
+  // button.
   const isUserRow = (m: any): boolean => m?.info?.role === "user";
   // A user row with no authored text (the marker row) issues NO clipboard
   // write: the legacy call would write "" over whatever the clipboard holds.
+  // The row no longer offers a Copy button in that state (MsgActions.canCopy);
+  // the guard stays for any other caller of these two actions.
   const writeCopy = (m: any, text: string) => {
     if (isUserRow(m) && text === "") return;
     void navigator.clipboard?.writeText(text);

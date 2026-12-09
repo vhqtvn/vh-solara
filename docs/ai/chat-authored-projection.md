@@ -2,20 +2,24 @@
 
 Durable guidance for the chat transcript's **authored projection**: on a user
 row vh-solara shows the operator's authored text only. A text part flagged
-`synthetic` on the wire was injected by OpenCode and is not rendered, copied,
-re-sent or used as a turn label. A row left with nothing visible shows one
-inert one-line marker.
+`synthetic` on the wire was injected by OpenCode and is not rendered as
+message text, copied or re-sent. A row left with nothing visible shows one
+inert one-line marker. The flagged text is not kept off the screen entirely:
+that marker, and the navigator dot of a turn that shows it, carry a CLIPPED
+PREVIEW of it (first non-blank line, cut at 120 characters).
 
 - Code: `web/src/lib/msgText.ts` (the authored-projection helpers and the one
   marker wording constant), `web/src/types.ts` (`Part.synthetic`),
   `chat/MessageParts.tsx` + `chat/MessageParts.module.css` (the row render and
   the marker's one rule), `chat/createNavigator.ts` (the dot label),
   `chat/createMessageActions.ts` (Copy / Retry payloads),
-  `chat/MessageRow.tsx` (the Retry affordance).
+  `chat/MessageRow.tsx` (the Copy / Retry affordances and the Copy label).
 - Tests: `web/tests/unit/msgText.test.ts` (pure helpers),
   `createMessageActionsText.test.ts` (payloads),
   `ChatViewAuthoredProjection.test.tsx` (mounted row contract),
-  `ChatViewNavigator.test.tsx` (dot labels, through the real ChatView).
+  `ChatViewNavigator.test.tsx` (dot labels, through the real ChatView), and
+  the seed-gated `web/tests/e2e/authored-projection.spec.ts` (real layout:
+  the one-line clip at 390 px, the dot in a real navigator).
 - Opt-in mock fixture: session `synthuser`, behind the flag
   `VH_FIXTURE_SYNTHETIC_USER=1` (`pkg/fixtures/opencode.go`, pinned by
   `opencode_synthetic_user_test.go`). The default fixture output is unchanged
@@ -82,8 +86,11 @@ blank.
 wording is spelled. It ships "Not typed by you": the operator's decision of
 2026-12-09, taken on a weighted rubric that placed it narrowly ahead of
 "Added by OpenCode". "Auto-injected message" was built first and set aside
-for its cost at phone width. The wording is still a one-constant change:
-tests and the frame probe import the constant and never repeat the literal.
+for its cost at phone width. The wording is still a one-constant change: the
+unit tests import the constant and never repeat the literal, and the seed-gated
+e2e spec (`web/tests/e2e/authored-projection.spec.ts`) does not spell it
+either — it asserts that the navigator dot carries the same text as the row's
+marker.
 
 The marker's module rule (`.syntheticMarker`) is a dim single line clipped
 with an ellipsis, not selectable. It is layout, type and selection properties
@@ -105,12 +112,26 @@ still the plain role filter.
 On a user row, tap-Copy, hold/right-click Copy and Retry all use
 `msgTextAuthored(m)` — the text parts that are not flagged, in order.
 
-- A user row with no authored text issues **no** clipboard write. The
+- **Copy is offered only on user rows that have authored text** (settled
+  2026-12-09). `MsgActions.canCopy` is fed by `hasAuthoredText(m)`, the same
+  predicate as the Retry gate. A marker row, and equally a file-only, part-less
+  or blank user row, has no Copy button; it used to stay enabled and silently
+  write nothing. The gate is role-scoped: every other row always renders Copy,
+  including an assistant row that has not produced text yet.
+- **The Copy label on a user row is "Copy message"** (tooltip and
+  `aria-label`; settled 2026-12-09). It used to promise "hold or right-click
+  for thinking", which a user-row Copy never does: all three gestures write
+  the same authored text. Assistant rows keep the gesture hint, which is
+  accurate there (a tap copies the text; a hold or right-click includes the
+  reasoning).
+- A user row with no authored text issues **no** clipboard write even when an
+  action reaches it some other way (`createMessageActions.writeCopy`). The
   pre-projection call would have written an empty string over the clipboard.
 - Retry renders only while `hasAuthoredText(m)` is true (`MsgActions.canRetry`,
   passed by the head row). A file-only, part-less or blank user row loses a
-  button that could only re-send an empty prompt, which `resendText` already
-  refused.
+  button that could only re-send an empty prompt, which `sendText`'s admission
+  guard already refused (`createSend.resendText` has no guard of its own; it
+  resolves the agent and delegates to `sendText`).
 - Inspect is unchanged: it prints every part, the flagged one with its flag.
 - Export (`web/src/export.ts`), the session-title suggestion
   (`web/src/sessionTitle.ts`) and fork are unchanged and still read flagged
@@ -124,10 +145,10 @@ Shared with the assistant-run grouping (`docs/ai/chat-activity-grouping.md`,
 | # | Invariant | How it holds |
 |---|---|---|
 | ARG-1 | every message stays its own `.msg[data-mid]` direct child of `.chat-content`; row element refs stable | the marker renders inside the existing row body; no row is added, merged or wrapped, and an in-place part update keeps the row (`ChatViewAuthoredProjection.test.tsx`) |
-| ARG-9 | per-message copy / inspect / fork and the inspect panel stay per row | the action cluster is untouched; only its text payloads change on user rows |
+| ARG-9 | per-message copy / inspect / fork and the inspect panel stay per row | one `MsgActions` per row, as before. Pinned by `ChatViewAuthoredProjection.test.tsx`: Copy is offered exactly on user rows with authored text and on assistant rows with or without text; Retry exactly on user rows with authored text; Inspect stays on the row and its panel opens inside it (the mixed row). Fork-per-row is not pinned by the authored-projection tests. The cluster is not untouched: on user rows Copy and Retry are now gated |
 | ARG-10 | `groupParts` keys stay part-id compositions | `groupParts` and the keyed `items()` memo are byte-unchanged; the filter is a second memo over their result |
 | ARG-11 | no `mask-image` / `backdrop-filter` / `contain` on the chat surface; CSS only in co-located modules | one new rule in `chat/MessageParts.module.css`, none of those properties |
-| ARG-17 | the prose landmark | `proseLandmarkId` keeps reading the unfiltered `items()`; a user row never carries a landmark |
+| ARG-17 | the prose landmark | not pinned by the authored-projection tests. What holds by code: `proseLandmarkId` keeps reading the unfiltered `items()`, so its input is byte-unchanged and a flagged part is stepped over exactly as before. That a user row never carries a landmark follows from that code (a landmark needs a continuation slot or a preceding activity group); no test asserts it |
 
 ## The wire flag
 
@@ -163,8 +184,8 @@ marshals it back, so every key is kept). Inspect on a flagged row shows
 - The label keeps the legacy transform, which reads the FIRST unflagged text
   part. A row of [blank authored text, later authored prose, flagged] has no
   label and falls to "(message)", as the same row did before.
-- Copy stays visible on a marker row and writes nothing. There is no visual
-  annotation for that; it is a follow-up if the operator wants one.
+- A marker row has neither a Copy nor a Retry button (see Actions), so its
+  action cluster is Inspect and Fork only.
 - The marker row keeps its user bubble chrome and its head. The head stays
   "You" (decided 2026-12-09): it names the recorded role, which Inspect, export
   and fork all still report as `user`. The row therefore reads "You" above
@@ -189,13 +210,23 @@ marshals it back, so every key is kept). Inspect on a flagged row shows
   takes the legacy payloads; Inspect unchanged.
 - `ChatViewAuthoredProjection.test.tsx` — hidden text absent, the chip kept,
   exactly one inert marker, no marker on flagless / blank / part-less /
-  file-only rows, a flagged assistant part still rendered, mids order, the
-  `.chat-content` parent contract, Inspect, Retry present or absent, tap and
-  context-menu copy payloads, an in-place `streamPart` keeping the row
-  reference-equal.
+  file-only rows, no marker on an ASSISTANT row and on a ROLE-LESS row whose
+  only text part is flagged (the text still renders — the projection and the
+  marker are role-gated), a flagged assistant part still rendered, mids order,
+  the `.chat-content` parent contract, Inspect, Copy and Retry present or
+  absent (user rows with authored text; assistant rows with or without text),
+  the user-row Copy label, tap and context-menu copy payloads, an in-place
+  `streamPart` keeping the row reference-equal.
 - `ChatViewNavigator.test.tsx` — both mixed orders, the injected-only label,
   the chip-plus-flagged case, the same dot count, a click reaching the row,
   and the row marker and its dot carrying the same text.
+- `web/tests/e2e/authored-projection.spec.ts` (seed-gated, Chromium only) —
+  what the unit lane cannot observe: on session `synthuser` at 390×844 touch
+  with real locator input, the marker row has exactly one marker one line
+  high that ellipsizes, the mixed user row has one `.md` and the file chip,
+  the marker row has no Retry and no Copy button, and the desktop navigator
+  dot for that turn carries the marker text. It SKIPS, with a reason naming
+  the flag, on any fixture that does not serve the seed.
 - Parity only (no red, byte-unchanged): `ChatViewMessageRowIdentity.test.tsx`,
   `groupParts.test.ts`, `ChatViewAssistantRun` 1–15, `ChatViewCopyHold`,
   `ChatViewCopyGestureEdge`.
@@ -235,15 +266,30 @@ the e-ink profile set the preference `vh.prefs.einkProfile.v1` to
 `{"v":1,"data":true}` in that origin's localStorage, or toggle it in
 Settings.
 
+To run the spec against that private server, point Playwright at it and keep
+it from booting its own (the default lane's webServer does not carry the
+flag):
+
+```bash
+PLAYWRIGHT_USE_EXISTING_WEB_SERVER=1 \
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:<the same port> \
+VH_DEMO_DIR=<the same absolute private dir> \
+npx playwright test tests/e2e/authored-projection.spec.ts --project=chromium
+```
+
+Run from `web/`. `VH_DEMO_DIR` must match the server's, because the spec
+loads the session through `?dir=`. No Playwright config change is needed: the
+Firefox projects are `testMatch`-scoped, so a new spec file runs on the
+Chromium project alone.
+
 ## Follow-ups
 
 - An ARG row and a fixture bullet for this rule in
   `docs/ai/chat-activity-grouping.md` (the header fixture list and the
   invariant table), with the `synthetic` writer examples now at that doc's
   prose-landmark bullet re-homed here.
-- A committed seed-gated Playwright spec for the shapes the unit tests cannot
-  observe (the marker clipped to one line at 390px, the dot label in a real
-  navigator). It needs a config change to carry the seed flag and a Firefox
-  leg.
+- A Firefox leg for `authored-projection.spec.ts`. The spec is Chromium only
+  today because the config's Firefox projects are `testMatch`-scoped to named
+  files; a leg needs either a new project entry or a wider `testMatch`.
 - Whether export and the session-title suggestion should also skip flagged
   user text.
