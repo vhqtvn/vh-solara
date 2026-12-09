@@ -1316,5 +1316,73 @@ describe("S2 + P4 — scroll-follow churn vs reader intent (content-RO, scroll-e
         events,
       });
     });
+
+    it("P4-B9 — a session switch resets contentShrinkAt: the leaving session's shrink does not make a Rule B clamp of the entering session's within-epsilon arrival", async () => {
+      // Frozen clock (A10's idiom): the leaving session's shrink stamps
+      // contentShrinkAt at t0 and the clock never advances, so CONTENT_CHURN_MS
+      // can never expire the stamp — only the switch's reset can clear it.
+      let now = Date.now();
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const [sid, setSid] = createSignal(SID);
+        const h = await mountFollowingAtTail(() => sid());
+        const { container, scroll, content } = h;
+        const events = ["load: maybeRestore pins → following", `clamp→tail scroll event: baseline {st ${TAIL}, sh ${SH}, ch ${PORT}}`];
+
+        // s1 (the leaving session): a content SHRINK observed by the content RO
+        // while following. The tail re-glues to the smaller tail, and the frame
+        // stamps contentResizeAt AND contentShrinkAt — both in s1.
+        setGeom(scroll(), { scrollHeight: SH - 60 });
+        ControllableRO.trigger(content());
+        await flushMicro();
+        events.push("s1 content shrink: sh 1000→940, content-RO re-glue → st 540 (contentShrinkAt stamped in the LEAVING session)");
+        expect(scroll().scrollTop).toBe(SH - 60 - PORT);
+        expect(container.querySelector(".jump")).toBeNull(); // still following
+
+        // Switch to s2 (A10's sequence: seed + tail-restore). The switch effect's
+        // reset block runs here; it must clear contentShrinkAt with the rest.
+        const SID2 = "s2";
+        extraSids.push(SID2);
+        setSid(SID2);
+        await flushMicro(); // the sessionId effect runs its reset block
+        seedPartless(SID2, "m2");
+        await flushMicro();
+        setGeom(scroll(), { scrollTop: 0, scrollHeight: SH, clientHeight: PORT });
+        flushRaf(); // switch effect's rAF fallback → maybeRestore(s2) tail-pin
+        await flushMicro();
+        expect(scroll().scrollTop).toBe(SH);
+        setGeom(scroll(), { scrollTop: TAIL });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push("switch → s2: seeded, maybeRestore tail-pin, clamp→tail scroll event: baseline {st 600, sh 1000, ch 400}, following");
+        expect(scroll().scrollTop).toBe(TAIL);
+        expect(container.querySelector(".jump")).toBeNull(); // following at s2's tail
+
+        // Park the reader in s2 (input-backed), then B7's arrival shape with NO
+        // content RO in s2 — the entering session has had no shrink of its own.
+        await parkReader(h, true, events);
+        setGeom(scroll(), { scrollTop: TAIL - 2 });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        setGeom(scroll(), { scrollTop: TAIL - 1 });
+        scroll().dispatchEvent(new Event("scroll"));
+        await flushMicro();
+        events.push("s2 fling tail: st 598 → 599 (final step +1, within epsilon); reached-bottom, NO shrink in s2 → re-engage");
+
+        // INTENDED: Rule B's shrink evidence belongs to the session whose
+        // content shrank. A contentShrinkAt leaked from s1 would — under a
+        // clock this frozen, forever inside CONTENT_CHURN_MS — vouch for s2's
+        // arrival and keep the park: the pill would outlive a scroll-back that
+        // reached the tail.
+        expect(pinRecord(container, scroll(), "not following (input-backed park, gap 300)", events)).toEqual({
+          pill: false,
+          gap: 1,
+          startingMode: "not following (input-backed park, gap 300)",
+          events,
+        });
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
   });
 });
