@@ -95,11 +95,13 @@ import { projectUrl } from "./util";
 // while the suite runs. So every scenario mounts its block first through the
 // app's own mechanism — `mountThinking` scrolls the ROW into the transcript
 // viewport and waits for the parts, in a bounded loop that fails with the
-// cause — and the transcript opens at the TAIL, so the fits scenario then
-// brings its header into view; the touch scenario, before every drag, centres
-// the block in the chat viewport (the app's floating ↓ Latest button sits
-// over the bottom of the viewport and would otherwise cover the block's last
-// line). All are transcript scrolls — setup, never the input under test.
+// cause (the named-cause scenario does the same, by hand, for a row that has
+// no block to mount) — and the transcript opens at the TAIL, so the fits
+// scenario then brings its header into view; the touch scenario, before every
+// drag, centres the block in the chat viewport (the app's floating ↓ Latest
+// button sits over the bottom of the viewport and would otherwise cover the
+// block's last line). All are transcript scrolls — setup, never the input
+// under test.
 //
 // Growing the transcript (the deferred scenario only; page-local, nothing
 // persisted — `page.route`, create-certainty.spec.ts's idiom): the SPA has no
@@ -131,24 +133,29 @@ import { projectUrl } from "./util";
 // page; in-memory stores), so there is nothing to restore.
 //
 // Runtime budget (docs/ai/test-runtime-budget.md §2): ~18 s in Chromium
-// (measured 17.2–18.3 s) and ~17 s on the narrow `firefox-thinking-boundary`
-// project (measured 16.8–17.5 s) — nine tests, one of them the touch
-// scenario, which Firefox skips. Each test is a full app boot plus the app's
-// own ~0.2 s disclosure transition (the clip animates open; the track is
-// awaited, never slept for). Two tests take ≈5 s each, by design and not as
-// padding: the touch scenario (its real drags are made slowly enough not to
-// fling, and at phone width the block overflows its viewport several times
-// over, so reaching the end takes several gestures) and the named-cause
-// scenario (the mount helper under test waits its full bounded loop — three
-// scrolls, each with its own wait — before it names the cause; shortening
-// that wait would test a different helper). The deferred-mount scenario pays
-// two app boots (the tape boot and the shaped reload) and stays under 1 s.
-// The wheel scenario follows (~2 s Chromium / ~3 s Firefox); nothing else
-// exceeds ~2.1 s. The product-level source is the app boot, that transition
-// and — per scenario — the distance a finger has to cover or the helper's
-// bounded wait. The ranges are the min–max of three targeted standard-config
-// runs per engine (2026-12-09, Playwright 1.65.0, Chromium 158 / Firefox
-// headless, one worker).
+// (measured 16.8–18.4 s; one run in fifteen reported 21.8 s — its test
+// bodies summed to ≈17 s as in every other run, the rest was start-up
+// outside them) and ~17 s on the narrow `firefox-thinking-boundary`
+// project (measured 16.2–17.6 s) — nine tests, one of them the touch
+// scenario, which Firefox skips. Seven of them are a full app boot plus the
+// app's own ~0.2 s disclosure transition (the clip animates open; the track
+// is awaited, never slept for). The two mount-precondition tests open no
+// block: the deferred one pays two app boots (the tape boot and the shaped
+// reload) and stays under 1 s; the named-cause one pays one boot, a scroll
+// that mounts its row's parts, and the helper's bounded wait. Two tests take
+// ≈5 s each, by design and not as padding: the touch scenario (its real
+// drags are made slowly enough not to fling, and at phone width the block
+// overflows its viewport several times over, so reaching the end takes
+// several gestures) and the named-cause scenario (the mount helper under
+// test waits its full bounded loop — three scrolls, each with its own wait —
+// before it names the cause; shortening that wait would test a different
+// helper). The wheel scenario follows (~2 s Chromium / 2–3 s Firefox); nothing
+// else exceeds ~2.1 s. The product-level source is the app boot, that
+// transition and — per scenario — the distance a finger has to cover or the
+// helper's bounded wait. The Chromium range holds for fourteen of fifteen
+// targeted standard-config runs, the Firefox range for all fifteen — all
+// taken while this comment was written (2026-12-09, Playwright 1.65.0,
+// Chromium 158 / Firefox headless, one worker).
 
 type Theme = "dark" | "light";
 const THEMES: readonly Theme[] = ["dark", "light"];
@@ -886,13 +893,15 @@ test.describe("the body's bound — touch (390×844)", () => {
 
 // ---- The mount precondition (head comment, `deferred` / `named cause`) -----
 //
-// Every scenario above starts from `mountThinking`; these two prove that
-// trust on a transcript the SPEC grows itself — on both engines this spec
-// runs on, with no fixture change and nothing persisted. The demo transcript
-// is short (every row inside the eager tail). The serial lane's shared
-// backend does grow it, but by how much depends on which specs ran first —
-// so the growth is produced here, deterministically (head comment, "Growing
-// the transcript").
+// Every scenario above starts from `mountThinking`; two tests prove that
+// trust, on both engines this spec runs on, with no fixture change and
+// nothing persisted. Only the deferred one needs a GROWN transcript, which
+// the SPEC grows itself: the demo transcript is short (every row inside the
+// eager tail), and the serial lane's shared backend does grow it, but by how
+// much depends on which specs ran first — so the growth is produced there,
+// deterministically (head comment, "Growing the transcript"). The
+// named-cause test runs on the plain six-row demo session, as the fixture
+// sends it.
 
 /** MessageRow.tsx: the last EAGER_TAIL rows mount their parts at boot. */
 const EAGER_TAIL_ROWS = 30;
@@ -1198,11 +1207,25 @@ test.describe("the mount precondition", () => {
   test("a row with no reasoning part fails the mount with its named cause", async ({ page }) => {
     await openDemo(page, "dark");
 
-    // PRECONDITION: m4 is a real row whose parts ARE mounted (it sits in the
-    // eager tail) and which has no reasoning part — so the loop is not
-    // waiting on a lazy row; it is waiting for something that cannot come.
+    // m4's parts mount lazily like every row's (Deferred.tsx): by the time
+    // this test runs, the serial lane may have grown `demo` past the eager
+    // tail, and a bare placeholder has no parts to reason about. So bring
+    // them in through the app's own deferred mechanism FIRST — the row
+    // scrolled into the transcript viewport, then a bounded wait for its
+    // parts to attach (the poll's own timeout) that names the cause if they
+    // never do. The scroll is transcript setup, never the input under test.
     const row = page.locator('.chat-content > .msg[data-mid="m4"]');
     await expect(row).toHaveCount(1);
+    await row.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => row.locator(".msg-parts > :first-child").count(), {
+        message: "m4's parts did not mount after its row was scrolled into the transcript viewport (Deferred.tsx)",
+      })
+      .toBe(1);
+
+    // PRECONDITION: m4 is a real row whose parts ARE mounted and which has
+    // no reasoning part — so the loop is not waiting on a lazy row; it is
+    // waiting for something that cannot come.
     await expect(row.locator(".msg-parts > :first-child"), "precondition: m4's parts are mounted").toBeAttached();
     await expect(row.locator("button.tool-head.reasoning-head")).toHaveCount(0);
 
