@@ -400,20 +400,113 @@ async function insideViewport(page: Page, target: Locator, what: string) {
   expect(box!.y + box!.height, `${what}: bottom edge`).toBeLessThanOrEqual(vp.h + TOL);
 }
 
-// The enabled buttons of a surface whose centre is covered by something else.
-async function coveredButtons(page: Page, surface: string): Promise<string[]> {
-  return page.evaluate((sel) => {
-    const root = document.querySelector(sel);
-    return Array.from(root?.querySelectorAll<HTMLButtonElement>("button") ?? [])
-      .filter((b) => !b.disabled && b.getBoundingClientRect().width > 0)
-      .map((b) => {
-        const r = b.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return { label: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "", uncovered: hit === b || b.contains(hit) };
-      })
-      .filter((b) => !b.uncovered)
-      .map((b) => b.label);
-  }, surface);
+// What a surface must present to the hit-test oracle: an explicit, positive
+// population of ENABLED, LAID-OUT buttons.
+//   { count }     — a literal, read off the component's source.
+//   { processes } — ManagedPanel.tsx, whose buttons follow SHARED LANE state:
+//                   trust is granted by managed.spec.ts (it sorts before this
+//                   file), so a full lane opens the panel already TRUSTED and
+//                   a solo run opens the trust card. The trust card presents 2
+//                   (approve + "Not now"); a trusted row presents Expand +
+//                   Logs + Start (stopped/failed) or Stop + Restart
+//                   (starting/ready/unhealthy). The fixture declares ONE
+//                   process, so a trusted panel is exactly one row.
+type Population = { count: number } | { processes: true };
+type HitResult =
+  | { missing: true }
+  | { missing: false; settled: boolean; expected: { n: number; why: string }; examined: { label: string; covered: boolean }[] };
+const SETTLE_MS = 3_000; // bound on the geometry wait — an unsettled surface FAILS
+const STABLE_PAIRS = 2; // consecutive equal frame pairs: at least three equal frames
+
+// The enabled, laid-out buttons of a surface whose centre is covered by
+// something else — a NON-VACUOUS oracle. `population` is required, and the
+// buttons actually examined are counted against it: a selector that matches
+// nothing, a surface that presents zero buttons and a population that
+// differs from the expectation all FAIL here. The earlier shape mapped over
+// `root?.querySelectorAll(...) ?? []` and compared nothing: a wrong selector
+// or an empty surface returned [] and passed as "nothing is covered", and a
+// shrunken population went unnoticed.
+//
+// Geometry must settle first: the surface is snapshotted per frame until two
+// consecutive frames carry equal rects AND the expected population — it is
+// never assumed that an entrance animation has finished (the app's
+// overlay/dialog entrances run 0.12–0.16 s) or that a probe-fed button (the
+// admin menu's Update) is already enabled.
+//
+// Returns the labels of the covered buttons; records the examined population
+// as a test annotation (the receipt that the oracle examined anything).
+async function coveredButtons(page: Page, surface: string, population: Population, what: string): Promise<string[]> {
+  if ("count" in population) expect(population.count, `${what}: the expected population must be positive`).toBeGreaterThan(0);
+  const hit = await page.evaluate(
+    async ({ sel, count, settleMs, stablePairs }): Promise<HitResult> => {
+      // One frame of the surface: its enabled, laid-out buttons, and the
+      // panel-state facts the `processes` rule reads off that same frame.
+      type Snap = { buttons: { el: HTMLButtonElement; label: string; rect: number[] }[]; trustCard: boolean; statuses: string[] };
+      const r64 = (n: number) => Math.round(n * 64) / 64;
+      const snap = (): Snap | null => {
+        const root = document.querySelector(sel);
+        if (!root) return null;
+        const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).filter((b) => !b.disabled && b.getBoundingClientRect().width > 0);
+        return {
+          buttons: buttons.map((b) => {
+            const r = b.getBoundingClientRect();
+            return { el: b, label: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "", rect: [r.left, r.top, r.width, r.height].map(r64) };
+          }),
+          trustCard: root.querySelector(".managed-trust") !== null,
+          statuses: Array.from(root.querySelectorAll(".managed-proc .managed-status")).map((s) => s.textContent?.trim() ?? ""),
+        };
+      };
+      // The population a frame must present; `why` names the state it was
+      // read from. -1: no state the oracle knows, so nothing can settle.
+      const expectedFor = (s: Snap): { n: number; why: string } => {
+        if (count !== null) return { n: count, why: "declared at the call site" };
+        if (s.trustCard) return { n: 2, why: "trust card: approve + Not now" };
+        const st = s.statuses[0];
+        if (s.statuses.length === 1 && (st === "stopped" || st === "failed")) return { n: 3, why: `one trusted row, ${st}: Expand + Logs + Start` };
+        if (s.statuses.length === 1 && (st === "starting" || st === "ready" || st === "unhealthy"))
+          return { n: 4, why: `one trusted row, ${st}: Expand + Logs + Stop + Restart` };
+        return { n: -1, why: `no state the oracle knows (trust card ${s.trustCard}; row statuses ${JSON.stringify(s.statuses)})` };
+      };
+      // Everything the oracle depends on, as one comparable value: a label
+      // flip, a button becoming enabled, a status change and any rect move
+      // all count as motion.
+      const shape = (s: Snap) => JSON.stringify([s.trustCard, s.statuses, s.buttons.map((b) => [b.label, b.rect])]);
+      const frame = () => new Promise<void>((ok) => requestAnimationFrame(() => ok()));
+      const deadline = performance.now() + settleMs;
+      let prev = snap();
+      if (!prev) return { missing: true };
+      let pairs = 0;
+      let settled = false;
+      while (!settled && performance.now() < deadline) {
+        // A page that does not paint would stall the wait: the timeout keeps
+        // the bound honest.
+        await Promise.race([frame(), new Promise<void>((ok) => setTimeout(ok, 250))]);
+        const next = snap();
+        if (!next) return { missing: true };
+        pairs = shape(prev) === shape(next) ? pairs + 1 : 0;
+        prev = next;
+        settled = pairs >= stablePairs && expectedFor(next).n === next.buttons.length;
+      }
+      // Same task as the last snapshot: no frame can move a button between
+      // the population that was counted and the centres that are hit-tested.
+      const expected = expectedFor(prev);
+      const examined = prev.buttons.map((b) => {
+        const r = b.el.getBoundingClientRect();
+        const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { label: b.label, covered: el !== b.el && !b.el.contains(el) };
+      });
+      return { missing: false, settled, expected, examined };
+    },
+    { sel: surface, count: "count" in population ? population.count : null, settleMs: SETTLE_MS, stablePairs: STABLE_PAIRS },
+  );
+  if (hit.missing) throw new Error(`${what}: no element matches ${surface}`);
+  const labels = hit.examined.map((b) => b.label).join(" | ") || "(none)";
+  const want = hit.expected.n > 0 ? `${hit.expected.n} expected (${hit.expected.why})` : hit.expected.why;
+  expect(hit.settled, `${what}: no settled frame with the expected population within ${SETTLE_MS} ms — last frame examined ${hit.examined.length}, ${want}: ${labels}`).toBe(true);
+  expect(hit.expected.n, `${what}: the expected population must be positive`).toBeGreaterThan(0);
+  expect(hit.examined.length, `${what}: examined ${hit.examined.length} enabled laid-out buttons, ${want}`).toBe(hit.expected.n);
+  test.info().annotations.push({ type: "coveredButtons", description: `${what}: ${hit.examined.length} examined = ${want}: ${labels}` });
+  return hit.examined.filter((b) => b.covered).map((b) => b.label);
 }
 
 // The back-stack token on the current history entry ("tag#seq"), or null —
@@ -780,7 +873,11 @@ test.describe("main-head budget", () => {
       await expect(overflow).toHaveCount(0);
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await insideViewport(page, admin, "Server admin menu");
-      expect(await coveredButtons(page, adminSel), "admin buttons whose centre is covered").toEqual([]);
+      // Ten enabled buttons once the version probe resolves (AdminMenu.tsx;
+      // "Performance" is opt-in and off here): Update · Restart · Rebuild
+      // state · Restart server · Fleet status · Push notifications · OpenCode
+      // logs · Diagnostic log · Reset local storage · Force reload.
+      expect(await coveredButtons(page, adminSel, { count: 10 }, "Server admin menu"), "admin buttons whose centre is covered").toEqual([]);
 
       // Actionable: "Reset local storage" swaps into its inline confirm —
       // client-side state only, nothing is sent or reset — and Cancel brings
@@ -826,8 +923,9 @@ test.describe("main-head budget", () => {
   // with no flag and no Go fixture change. Its trust state is shared lane
   // state (managed.spec.ts owns the gate flow), so the item is found by
   // prefix — "Project processes", or "Project processes — needs review" while
-  // the config awaits trust — the panel's CONTENT is not asserted, and
-  // nothing here trusts, starts, stops or restarts anything.
+  // the config awaits trust — and only the panel's BUTTON POPULATION is
+  // asserted (against that state, see `coveredButtons`), nothing else of its
+  // content. Nothing here trusts, starts, stops or restarts anything.
   const PANEL_SEL = '[role="dialog"][aria-label="Project processes"]';
   async function openProcesses(page: Page) {
     const item = page.getByRole("dialog", { name: "Header actions" }).getByRole("button", { name: /^Project processes/ });
@@ -837,7 +935,7 @@ test.describe("main-head budget", () => {
     await expect(page.getByRole("dialog", { name: "Header actions" })).toHaveCount(0);
     await expect(page.locator(PANEL_SEL)).toBeVisible();
     await insideViewport(page, page.locator(PANEL_SEL), "Project processes panel");
-    expect(await coveredButtons(page, PANEL_SEL), "panel buttons whose centre is covered").toEqual([]);
+    expect(await coveredButtons(page, PANEL_SEL, { processes: true }, "Project processes panel"), "panel buttons whose centre is covered").toEqual([]);
   }
 
   test("main-head budget: Header actions → Project processes opens the panel (390 touch)", async ({ browser }) => {
