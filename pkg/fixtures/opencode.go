@@ -768,6 +768,20 @@ func New() *FakeOpenCode {
 		})
 		f.messages["stephier"] = buildStepHierarchyMessages(now)
 	}
+	// Opt-in user-row shapes: VH_FIXTURE_SYNTHETIC_USER=1 adds the "synthuser"
+	// session (see buildSyntheticUserMessages). Off by default for the same
+	// reason as the step hierarchy seed: every default consumer of New()
+	// serves exactly the seeds above. Read HERE rather than by a launcher so
+	// that no launcher has to forward it; placed before the baseline snapshot
+	// so /fixture/reset restores this seed too.
+	if os.Getenv("VH_FIXTURE_SYNTHETIC_USER") == "1" {
+		f.sessions = append(f.sessions, map[string]any{
+			"id": "synthuser", "projectID": "proj", "title": "Synthetic user rows", "directory": demoDir,
+			"model": map[string]any{"providerID": "fake", "id": "dummy", "variant": "default"},
+			"time":  map[string]any{"created": now - 2400000, "updated": now - 1496000},
+		})
+		f.messages["synthuser"] = buildSyntheticUserMessages(now)
+	}
 	// Snapshot the seeded messages so /fixture/reset can restore the baseline
 	// transcript between serial e2e tests (stall/prompt turns otherwise accumulate
 	// across iterations and skew the follow-to-tail geometry the suite asserts).
@@ -1069,6 +1083,78 @@ func buildStepHierarchyMessages(now float64) []messageWithParts {
 		out = append(out, turn...)
 	}
 	return out
+}
+
+// buildSyntheticUserMessages seeds the opt-in "synthuser" session
+// (VH_FIXTURE_SYNTHETIC_USER=1): a deterministic mock of the two user-row
+// shapes a transcript has once upstream wrote text the operator never typed,
+// so a UI before/after comparison never needs a real stored session. Upstream
+// flags such a part with `synthetic: true` (session/reminders.ts,
+// session/compaction.ts, tool/plan.ts) and omits the key on a part the
+// operator typed. It reproduces SHAPE, not content:
+//
+//   - A MIXED row: the operator's text, a `file` part (the upstream FilePart
+//     fields) and a flagged reminder expansion.
+//   - An INJECTED-ONLY row: one flagged text part, the auto-compaction
+//     followup, and nothing the operator typed.
+//
+// Each is followed by a settled single-row assistant answer (the plain
+// [step-start, text, step-finish] shape), so no row renders as in flight and
+// each user turn reads as a finished turn.
+func buildSyntheticUserMessages(now float64) []messageWithParts {
+	const sid = "synthuser"
+	// authored is a text part the operator typed: no `synthetic` key.
+	authored := func(partID, msgID, body string, t float64) map[string]any {
+		return textPart(msgID, sid, partID, body, t)
+	}
+	// injected is a text part upstream wrote on a user row: flagged, as the
+	// stored session carries it.
+	injected := func(partID, msgID, body string, t float64) map[string]any {
+		p := textPart(msgID, sid, partID, body, t)
+		p["synthetic"] = true
+		return p
+	}
+	user := func(id string, t float64, parts ...map[string]any) messageWithParts {
+		return messageWithParts{
+			Info:  map[string]any{"id": id, "sessionID": sid, "role": "user", "time": map[string]any{"created": t, "completed": t}},
+			Parts: parts,
+		}
+	}
+	// The row and its finish chip carry the same figures, as in the stephier
+	// plain answer; `total` is the sum of every bucket.
+	tok := map[string]any{"total": 9780, "input": 9400, "output": 380, "reasoning": 0,
+		"cache": map[string]any{"read": 20000, "write": 0}}
+	// assistant is a settled single-row answer.
+	assistant := func(id, parentID, body string, created, completed float64) messageWithParts {
+		return messageWithParts{
+			Info: map[string]any{"id": id, "sessionID": sid, "role": "assistant", "agent": "build", "parentID": parentID,
+				"finish": "stop",
+				"model":  map[string]any{"providerID": "fake", "modelID": "dummy-think", "variant": "high"},
+				"cost":   0.0016, "tokens": tok,
+				"time": map[string]any{"created": created, "completed": completed}},
+			Parts: []map[string]any{
+				{"id": id + "s1", "sessionID": sid, "messageID": id, "type": "step-start", "snapshot": map[string]any{}},
+				textPart(id, sid, id+"x1", body, created+500),
+				{"id": id + "f1", "sessionID": sid, "messageID": id, "type": "step-finish", "reason": "stop", "snapshot": map[string]any{},
+					"tokens": tok},
+			},
+		}
+	}
+	return []messageWithParts{
+		// Turn 1 — the mixed row: authored text, a file part, a flagged
+		// expansion.
+		user("syu1", now-2400000,
+			authored("syu1p", "syu1", "Summarize the open risks in the lexer and check them against the attached notes.", now-2400000),
+			map[string]any{"id": "syu1f", "sessionID": sid, "messageID": "syu1", "type": "file", "mime": "text/plain", "filename": "notes.txt",
+				"url":    "data:text/plain;base64,TGV4ZXIgYXVkaXQgbm90ZXM=",
+				"source": map[string]any{"type": "file", "path": "notes.txt"}},
+			injected("syu1r", "syu1", "Plan mode has ended: the next run is a build run.\n\nA plan file exists at plan/lexer.md. You should execute on the plan defined within it", now-2400000)),
+		assistant("sya1", "syu1", "Two risks stand out: nested block comments still drift the tokenizer's position, and the string-literal edge case the notes mention has no test. The notes match the code on the first point and are outdated on the second.", now-2399000, now-2396000),
+		// Turn 2 — the injected-only row: the auto-compaction followup.
+		user("syu2", now-1500000,
+			injected("syu2c", "syu2", "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", now-1500000)),
+		assistant("sya2", "syu2", "No further steps. The lexer audit is complete, so tell me which fix to apply first.", now-1499000, now-1496000),
+	}
 }
 
 // SeedFlatSessions is a MEASUREMENT-ONLY helper (used by tests/e2e tunnel-gate
