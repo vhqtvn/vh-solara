@@ -232,7 +232,13 @@ marshals it back, so every key is kept). Inspect on a flagged row shows
   the `.chat-content` parent contract, Inspect, Copy and Retry present or
   absent (user rows with authored text; assistant rows with or without text),
   the user-row Copy label, tap and context-menu copy payloads, an in-place
-  `streamPart` keeping the row reference-equal.
+  `streamPart` keeping the row reference-equal. Added 2026-12-09, for the
+  in-flight window the Limits describe: a part-less user row that receives its
+  authored text in place keeps its row node, shows no marker and gains Copy
+  and Retry; a row whose flagged part arrives first shows the marker with
+  neither button, then loses the marker and gains both when the authored part
+  arrives, on the same row node; and on that flagged-first row Copy and Retry
+  carry the authored text only.
 - `ChatViewNavigator.test.tsx` — both mixed orders, the injected-only label,
   the chip-plus-flagged case, the same dot count, a click reaching the row,
   and the row marker and its dot carrying the same text.
