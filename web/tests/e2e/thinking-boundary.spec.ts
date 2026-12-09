@@ -1,11 +1,14 @@
+import { gzipSync, gunzipSync } from "node:zlib";
 import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { projectUrl } from "./util";
 
 // Thinking block boundary (docs/ai/chat-activity-grouping.md, "Presentation —
 // Thinking block boundary") — the REAL-browser assertion for the outline of a
-// reasoning ("Thinking") block, and for its bounded body: a block longer than
-// the page's bound is clipped by the body's own viewport, and real input
-// still reaches the end of it — a mouse wheel, and a touch drag on Chromium.
+// reasoning ("Thinking") block, for its bounded body (a block longer than the
+// page's bound is clipped by the body's own viewport, and real input still
+// reaches the end of it — a mouse wheel, and a touch drag on Chromium), and
+// for the mount every scenario starts from: a block far above the viewport
+// still mounts, through the app's own deferred mechanism.
 //
 // Browser-only obligation (docs/ai/test-runtime-budget.md §1): the outline is
 // computed style and box geometry — a ::after pseudo-element's content,
@@ -18,7 +21,10 @@ import { projectUrl } from "./util";
 // header and the scroll is REAL input over the body (trusted input through
 // the browser's event model — a mouse wheel everywhere, a touch drag where a
 // trusted touch route exists), never a handler call, a synthetic TouchEvent
-// or a scrollTop write.
+// or a scrollTop write. The mount scenarios shape what the page's own
+// EventSource receives and lean on the app's lazy IntersectionObserver mount:
+// jsdom has neither a stream connection nor layout to observe, so they are
+// browser-only too.
 //
 // No font-dependent absolute value and no colour literal appears below: local
 // and CI font sets differ, so every font-dependent number — a height, where a
@@ -63,6 +69,16 @@ import { projectUrl } from "./util";
 //                needs the CDP touch route, which no other engine offers
 //                here; there the scenario is skipped, by name
 //
+// The mount every scenario starts from (same session, both engines) —
+// `mountThinking` scrolls a row into the transcript viewport and waits for
+// its parts:
+//
+//   deferred   — on a transcript the SPEC grows (see "Growing the transcript"
+//                below), a Thinking block far above the viewport has NO
+//                header at rest; the helper's scroll-and-wait loop mounts it
+//   named cause — a row with no reasoning part at all fails the same helper
+//                with its named cause, instead of a locator timeout
+//
 // Fixture: pkg/fixtures/opencode.go session "demo". The outline scenarios use
 // message m6 — the tail turn's reasoning part p10 (a long, settled thinking).
 // Its Activity group is open by default (one disclosure state per turn); the
@@ -85,29 +101,54 @@ import { projectUrl } from "./util";
 // over the bottom of the viewport and would otherwise cover the block's last
 // line). All are transcript scrolls — setup, never the input under test.
 //
+// Growing the transcript (the deferred scenario only; page-local, nothing
+// persisted — `page.route`, create-certainty.spec.ts's idiom): the SPA has no
+// REST "list messages" call. A session's messages arrive on the session's
+// EventSource in one of two forms — `messages.batch` (gzip64) after a bare
+// `snapshot` when the server has not loaded the session yet, or inside the
+// `snapshot` itself when it has. The scenario boots `demo` once with an
+// init-script tape on `EventSource.prototype` (it records what the app's own
+// listeners receive — alters nothing), takes whichever event carried the
+// transcript, splices text-only synthetic turns in BELOW m2 (clones of m1 and
+// of m2's text part, with their own ids and times — never a tool or a
+// reasoning part), re-encodes it in the form it came, and reloads with the
+// stream's FIRST request answered by `route.fulfill` carrying the rebuilt
+// burst. The real messages pass through untouched — their ids, times and
+// parts are what the fixture sent — and reconnects fall through to the real
+// stream, which resumes past the delivered cursor and leaves the rows alone.
+//
 // Stable hooks: `.reasoning-body`, `.tool-head.reasoning-head`, `.tool-name`
 // and `.chat-content` are global classes; the wrapper is the header's parent
-// (its scoped class is hashed) and carries the shared `.open` modifier.
+// (its scoped class is hashed) and carries the shared `.open` modifier. The
+// session stream is matched by its path and its `sessions` parameter
+// (`/vh/stream?sessions=demo`), the transcript by the `snapshot` /
+// `messages.batch` / `messages.loaded` event names (web/src/sync/
+// session-stream.ts, decode.ts).
 //
 // Read-only w.r.t. the shared fixture backend: no prompts, no pins/labels.
-// Theme, the block's open state and the scroll positions are page-local (an
-// init script on this test's fresh context; in-memory stores), so there is
-// nothing to restore.
+// Theme, the block's open state, the scroll positions and the shaped session
+// stream are page-local (an init script and a route on this test's fresh
+// page; in-memory stores), so there is nothing to restore.
 //
-// Runtime budget (docs/ai/test-runtime-budget.md §2): ~12 s in Chromium
-// (measured 12.2–12.8 s) and ~11 s on the narrow `firefox-thinking-boundary`
-// project (measured 11.0–11.4 s) — seven tests, one of them the touch
+// Runtime budget (docs/ai/test-runtime-budget.md §2): ~18 s in Chromium
+// (measured 17.2–18.3 s) and ~17 s on the narrow `firefox-thinking-boundary`
+// project (measured 16.8–17.5 s) — nine tests, one of them the touch
 // scenario, which Firefox skips. Each test is a full app boot plus the app's
 // own ~0.2 s disclosure transition (the clip animates open; the track is
-// awaited, never slept for). The touch scenario is the slowest test (~5 s in
-// Chromium): its real drags are made slowly enough not to fling, and at
-// phone width the block overflows its viewport several times over, so
-// reaching the end takes several gestures. The wheel scenario follows (~2 s
-// Chromium / ~3 s Firefox); nothing else exceeds ~2 s. The product-level
-// source is the app boot, that transition and — for the touch scenario — the
-// distance a finger has to cover, not padding. The ranges are the min–max of
-// three targeted standard-config runs per engine (2026-12-09, Playwright
-// 1.65.0, Chromium 158 / Firefox headless, one worker).
+// awaited, never slept for). Two tests take ≈5 s each, by design and not as
+// padding: the touch scenario (its real drags are made slowly enough not to
+// fling, and at phone width the block overflows its viewport several times
+// over, so reaching the end takes several gestures) and the named-cause
+// scenario (the mount helper under test waits its full bounded loop — three
+// scrolls, each with its own wait — before it names the cause; shortening
+// that wait would test a different helper). The deferred-mount scenario pays
+// two app boots (the tape boot and the shaped reload) and stays under 1 s.
+// The wheel scenario follows (~2 s Chromium / ~3 s Firefox); nothing else
+// exceeds ~2.1 s. The product-level source is the app boot, that transition
+// and — per scenario — the distance a finger has to cover or the helper's
+// bounded wait. The ranges are the min–max of three targeted standard-config
+// runs per engine (2026-12-09, Playwright 1.65.0, Chromium 158 / Firefox
+// headless, one worker).
 
 type Theme = "dark" | "light";
 const THEMES: readonly Theme[] = ["dark", "light"];
@@ -717,8 +758,8 @@ const frame = (body: Locator) =>
  *  travels `travel` px toward `edge` — never more than the screen allows —
  *  then lifts; the scroll is awaited exactly like a wheel notch. The finger
  *  is RE-AIMED before every drag: the transcript may have moved under it (a
- *  drag that hits the body's limit can chain into the transcript), so the
- *  start point is chosen by hit-testing the body itself. */
+ *  drag that STARTS with the body already at its limit chains into the
+ *  transcript), so the start point is chosen by hit-testing the body itself. */
 async function touchDrag(page: Page, cdp: CDPSession, body: Locator, edge: "top" | "end", travel: number) {
   await frame(body);
   const from = await body.evaluate((el, a) => {
@@ -765,10 +806,11 @@ async function touchDrag(page: Page, cdp: CDPSession, body: Locator, edge: "top"
 }
 
 /** Scroll the body to `edge` with real touch drags, each no longer than the
- *  screen allows. Resolves once the body is at its limit. (A drag that hits
- *  the limit lands there and stops; the next one is only issued when
- *  something is still left, so no drag ever STARTS at the limit — which is
- *  what would chain into the transcript.) */
+ *  screen allows. Resolves once the body is at its limit. (The next drag is
+ *  only issued when something is still left, so no drag ever STARTS at the
+ *  limit — which is what chains into the transcript. Whether the unused tail
+ *  of a drag that reaches the limit mid-gesture chains is not relied on
+ *  either way: every drag re-frames the body and re-aims.) */
 async function touchTo(page: Page, cdp: CDPSession, body: Locator, edge: "top" | "end") {
   for (let drags = 0; ; drags++) {
     const left = await remaining(body, edge);
@@ -839,5 +881,336 @@ test.describe("the body's bound — touch (390×844)", () => {
     tail = await glyphs(body, "last");
     expect(tail.place, "back at the end: the last words are in view again").toBe("in");
     expect(tail.onScreen, "back at the end: the last words are on screen again").toBe(true);
+  });
+});
+
+// ---- The mount precondition (head comment, `deferred` / `named cause`) -----
+//
+// Every scenario above starts from `mountThinking`; these two prove that
+// trust on a transcript the SPEC grows itself — on both engines this spec
+// runs on, with no fixture change and nothing persisted. The demo transcript
+// is short (every row inside the eager tail). The serial lane's shared
+// backend does grow it, but by how much depends on which specs ran first —
+// so the growth is produced here, deterministically (head comment, "Growing
+// the transcript").
+
+/** MessageRow.tsx: the last EAGER_TAIL rows mount their parts at boot. */
+const EAGER_TAIL_ROWS = 30;
+/** Deferred.tsx: the observer's rootMargin — how far outside the transcript
+ *  viewport a row's placeholder still mounts. */
+const DEFERRED_MARGIN_PX = 1200;
+/** Synthetic turns spliced in BELOW m2 — a user and an assistant row each.
+ *  More rows below the block than the eager tail mounts, and (each
+ *  not-yet-mounted row is at least its placeholder's min-height) several
+ *  times further above the viewport than the observer's margin reaches. */
+const GROWN_TURNS = 36;
+
+/** The demo session's own stream (the global one has an empty `sessions`). */
+const isDemoStream = (url: URL) =>
+  url.pathname === "/vh/stream" && url.searchParams.get("sessions") === "demo";
+
+/** One SSE event exactly as an app listener received it. */
+interface SseEvent {
+  /** The EventSource it arrived on. */
+  url: string;
+  type: string;
+  /** `lastEventId` — the stream's cursor; replayed with the burst. */
+  id: string;
+  data: string;
+}
+
+/** What one message of a `messages.batch` carries, as far as this spec reads
+ *  or rewrites it (web/src/sync/decode.ts: the payload is
+ *  base64(gzip(JSON `{ messages }`)); the `window` meta travels BESIDE the
+ *  data, never inside it). */
+interface BatchItem {
+  info: { id: string; role?: string; time?: { created?: number; completed?: number } };
+  parts: { id: string; messageID: string; type: string; text?: string }[];
+}
+interface Batch {
+  sessionID: string;
+  encoding?: string;
+  window?: unknown;
+  data: string;
+}
+
+/** Record what the app's own listeners receive — an init-script tape on
+ *  `EventSource.prototype.addEventListener`, written BEFORE each listener
+ *  runs. Nothing is altered: the app hears exactly what the server sent. */
+async function installTape(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __sseTape: SseEvent[] };
+    w.__sseTape = [];
+    const proto = EventSource.prototype;
+    const add = proto.addEventListener as (
+      this: EventSource,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: AddEventListenerOptions | boolean,
+    ) => void;
+    proto.addEventListener = function (
+      this: EventSource,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: AddEventListenerOptions | boolean,
+    ) {
+      if (typeof listener !== "function") return add.call(this, type, listener, options);
+      const source = this;
+      const app = listener as EventListener;
+      return add.call(
+        this,
+        type,
+        (event: Event) => {
+          const e = event as MessageEvent;
+          w.__sseTape.push({ url: source.url, type, id: e.lastEventId, data: e.data });
+          app.call(source, event);
+        },
+        options,
+      );
+    } as typeof proto.addEventListener;
+  });
+}
+
+/** A `snapshot` event's payload as far as this spec reads it: `messages` per
+ *  session id. It is raw JSON, or `{ encoding, data }` with gzip64 data
+ *  (web/src/sync/decode.ts). */
+interface Snapshot {
+  messages?: Record<string, BatchItem[] | undefined>;
+  [key: string]: unknown;
+}
+
+/** Decode a `snapshot` event — its envelope (null when raw) and its content.
+ *  Fails with the cause on any other encoding. */
+function decodeSnapshot(data: string): { envelope: Record<string, unknown> | null; snap: Snapshot } {
+  const parsed = JSON.parse(data) as Record<string, unknown>;
+  if (typeof parsed.encoding !== "string") return { envelope: null, snap: parsed as Snapshot };
+  if (parsed.encoding !== "gzip64") {
+    throw new Error(`growDemo: the session snapshot is ${parsed.encoding}, not gzip64 — decode.ts changed`);
+  }
+  const text = gunzipSync(Buffer.from(String(parsed.data), "base64")).toString("utf8");
+  return { envelope: parsed, snap: JSON.parse(text) as Snapshot };
+}
+
+/** The demo stream's events, as recorded so far. */
+async function demoTape(page: Page): Promise<SseEvent[]> {
+  const tape = await page.evaluate(() => (window as unknown as { __sseTape: SseEvent[] }).__sseTape);
+  return (tape ?? []).filter((e) => isDemoStream(new URL(e.url, "http://tape.invalid")));
+}
+
+/** Whether a `snapshot` event's payload carries `demo`'s messages. */
+function carriesDemo(data: string): boolean {
+  try {
+    return (decodeSnapshot(data).snap.messages?.demo?.length ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The demo stream's cold burst — its events up to and including the one that
+ *  delivered the transcript — or `null` while the tape holds no such event.
+ *  The stream delivers a transcript two ways: a session the aggregator has not
+ *  loaded yet gets a bare `snapshot` and then `messages.batch` followed by
+ *  `messages.loaded`; a resident one gets its messages inside the `snapshot`
+ *  itself, and nothing after it. */
+async function coldBurst(page: Page): Promise<SseEvent[] | null> {
+  const tape = await demoTape(page);
+  const loadedAt = tape.findIndex((e) => e.type === "messages.loaded");
+  if (loadedAt !== -1) return tape.slice(0, loadedAt + 1);
+  const residentAt = tape.findIndex((e) => e.type === "snapshot" && carriesDemo(e.data));
+  return residentAt === -1 ? null : tape.slice(0, residentAt + 1);
+}
+
+/** `burst` rebuilt as a text/event-stream body with `GROWN_TURNS` synthetic
+ *  turns spliced in BELOW m2 — into whichever event carried the transcript
+ *  (`messages.batch`, or a resident `snapshot`), in the same form it came.
+ *  Every real message passes through untouched; a synthetic turn is a clone of
+ *  m1 (the question) and of m2's text part (the answer) under ids and times of
+ *  their own. Fails with the cause when the stream no longer looks like what
+ *  this function splices into. */
+function grownBody(burst: SseEvent[]): string {
+  const batchAt = burst.findIndex((e) => e.type === "messages.batch");
+  const residentAt = burst.findIndex((e) => e.type === "snapshot" && carriesDemo(e.data));
+  let at: number;
+  let messages: BatchItem[];
+  let rewrap: (grown: BatchItem[]) => string;
+  if (batchAt !== -1) {
+    const batch = JSON.parse(burst[batchAt].data) as Batch;
+    if (batch.encoding !== "gzip64") {
+      throw new Error(`growDemo: messages.batch is ${batch.encoding ?? "unencoded"}, not gzip64 — decode.ts changed`);
+    }
+    at = batchAt;
+    messages = (JSON.parse(gunzipSync(Buffer.from(batch.data, "base64")).toString("utf8")) as { messages: BatchItem[] })
+      .messages;
+    rewrap = (grown) =>
+      JSON.stringify({
+        ...batch,
+        data: gzipSync(Buffer.from(JSON.stringify({ messages: grown }), "utf8")).toString("base64"),
+      });
+  } else if (residentAt !== -1) {
+    const { envelope, snap } = decodeSnapshot(burst[residentAt].data);
+    at = residentAt;
+    messages = snap.messages?.demo ?? [];
+    rewrap = (grown) => {
+      const text = JSON.stringify({ ...snap, messages: { ...snap.messages, demo: grown } });
+      return envelope === null
+        ? text
+        : JSON.stringify({ ...envelope, data: gzipSync(Buffer.from(text, "utf8")).toString("base64") });
+    };
+  } else {
+    throw new Error(
+      "growDemo: the session stream's cold burst carries neither a messages.batch nor a snapshot with demo's messages — the app changed how it delivers a transcript",
+    );
+  }
+  const question = messages.find((m) => m.info.id === "m1");
+  const answer = messages.find((m) => m.info.id === "m2");
+  const nextAt = messages.findIndex((m) => m.info.id === "m3");
+  const questionPart = question?.parts[0];
+  const answerPart = answer?.parts.find((p) => p.type === "text");
+  if (!question || !questionPart || !answer || !answerPart || nextAt === -1) {
+    throw new Error(
+      "growDemo: the demo transcript lost the shape this scenario splices into — m1 with a part, m2 with a text part, then m3 (fixture changed?)",
+    );
+  }
+  function clone<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value)) as T;
+  }
+  const anchor = answer.info.time?.created ?? 0;
+  const gap = (messages[nextAt].info.time?.created ?? anchor) - anchor;
+  // Rising times while the real messages leave room between m2 and m3 (they
+  // do today); otherwise every synthetic message ties with m2, and the
+  // store's stable created-order keeps this array order.
+  const step = gap > 2 * GROWN_TURNS ? Math.floor(gap / (2 * GROWN_TURNS + 1)) : 0;
+  const reborn = (info: BatchItem["info"], id: string, k: number): BatchItem["info"] => {
+    const copy = clone(info);
+    copy.id = id;
+    copy.time = { ...copy.time, created: anchor + k * step };
+    if (copy.time.completed !== undefined) copy.time.completed = anchor + k * step;
+    return copy;
+  };
+  const grown: BatchItem[] = [];
+  for (let turn = 1; turn <= GROWN_TURNS; turn++) {
+    const n = String(turn).padStart(2, "0");
+    const q = clone(questionPart);
+    q.id = `syn-u-${n}-p1`;
+    q.messageID = `syn-u-${n}`;
+    q.text = `Synthetic question ${n}.`;
+    const a = clone(answerPart);
+    a.id = `syn-a-${n}-p1`;
+    a.messageID = `syn-a-${n}`;
+    a.text = `Synthetic answer ${n}.`;
+    grown.push(
+      { info: reborn(question.info, `syn-u-${n}`, 2 * turn - 1), parts: [q] },
+      { info: reborn(answer.info, `syn-a-${n}`, 2 * turn), parts: [a] },
+    );
+  }
+  const spliced = [...messages.slice(0, nextAt), ...grown, ...messages.slice(nextAt)];
+  const shaped = burst.map((e, i) => (i === at ? { ...e, data: rewrap(spliced) } : e));
+  return shaped
+    .map((e) => `${e.id ? `id: ${e.id}\n` : ""}event: ${e.type}\n${e.data.split("\n").map((line) => `data: ${line}`).join("\n")}\n\n`)
+    .join("");
+}
+
+/** Boot `demo` on a transcript grown by `GROWN_TURNS` synthetic turns. The
+ *  first boot is only there to RECORD what the real stream sends; the second
+ * one gets the rebuilt burst on the session stream's first request, and the
+ * real stream on any reconnect (which resumes past the delivered cursor). */
+async function openGrownDemo(page: Page) {
+  await installTape(page);
+  await openDemo(page, "dark");
+  // The tape is written before the app's own listeners run, but
+  // `.chat-content` can be READY on the stream's first `snapshot` alone —
+  // before the transcript's carrier arrives. Wait for that carrier (either
+  // delivery), then read it once more.
+  await expect
+    .poll(async () => (await coldBurst(page)) !== null, {
+      message:
+        "the session stream delivered the transcript (messages.batch + messages.loaded, or a snapshot carrying the messages)",
+    })
+    .toBe(true);
+  const burst = await coldBurst(page);
+  if (!burst) {
+    throw new Error("growDemo: the session stream's cold burst is not on the tape — nothing was delivered to shape");
+  }
+  const body = grownBody(burst);
+
+  let served = 0;
+  await page.route(isDemoStream, async (route) => {
+    served += 1;
+    if (served === 1) {
+      await route.fulfill({
+        status: 200,
+        headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+        body,
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(themeClass("dark"));
+  await expect(page.locator(".chat-content")).toHaveClass(READY);
+}
+
+/** Where message `mid` sits at rest, before any scroll: how many rows sit
+ *  below it, how far its bottom is ABOVE the transcript viewport, and
+ *  whether its parts have mounted. */
+const restState = (page: Page, mid: string) =>
+  page.evaluate((m) => {
+    const chat = document.querySelector(".chat-scroll") as HTMLElement;
+    const rows = Array.from(document.querySelectorAll(".chat-content > .msg"));
+    const row = document.querySelector(`.chat-content > .msg[data-mid="${m}"]`) as HTMLElement | null;
+    if (!row) throw new Error(`message ${m}: the demo transcript has no such row`);
+    return {
+      below: rows.length - 1 - rows.indexOf(row),
+      above: Math.round(chat.getBoundingClientRect().top - row.getBoundingClientRect().bottom),
+      parts: row.querySelector(".msg-parts")?.children.length ?? -1,
+      heads: row.querySelectorAll("button.tool-head.reasoning-head").length,
+    };
+  }, mid);
+
+test.describe("the mount precondition", () => {
+  test("a Thinking block far above the viewport is not mounted at rest — and mounts through the app's own deferred mechanism", async ({ page }) => {
+    await openGrownDemo(page);
+
+    // PRECONDITION first, so the proof cannot be vacuous: the shaped rows
+    // rendered, and the target sits beyond BOTH lazy-mount ranges with none
+    // of it mounted. A route that did not take effect fails right here.
+    await expect(
+      page.locator('.chat-content > .msg[data-mid="syn-u-01"]'),
+      "grown transcript: the synthetic turns rendered",
+    ).toHaveCount(1);
+    const atRest = await restState(page, "m2");
+    expect(atRest.below, "precondition: more rows sit below the block than the eager tail mounts at boot").toBeGreaterThan(
+      EAGER_TAIL_ROWS,
+    );
+    expect(
+      atRest.above,
+      "precondition: the block's row is further above the viewport than the deferred observer's margin reaches",
+    ).toBeGreaterThan(DEFERRED_MARGIN_PX);
+    expect(atRest.parts, "precondition: the row is still a bare placeholder — none of its parts mounted").toBe(0);
+    expect(atRest.heads, "precondition: the block's header is ABSENT before any scroll").toBe(0);
+
+    const head = await mountThinking(page, "m2");
+    await expect(head, "the helper's scroll-and-wait loop mounted the block").toHaveCount(1);
+    await expect(head).toBeVisible();
+  });
+
+  test("a row with no reasoning part fails the mount with its named cause", async ({ page }) => {
+    await openDemo(page, "dark");
+
+    // PRECONDITION: m4 is a real row whose parts ARE mounted (it sits in the
+    // eager tail) and which has no reasoning part — so the loop is not
+    // waiting on a lazy row; it is waiting for something that cannot come.
+    const row = page.locator('.chat-content > .msg[data-mid="m4"]');
+    await expect(row).toHaveCount(1);
+    await expect(row.locator(".msg-parts > :first-child"), "precondition: m4's parts are mounted").toBeAttached();
+    await expect(row.locator("button.tool-head.reasoning-head")).toHaveCount(0);
+
+    await expect(mountThinking(page, "m4")).rejects.toThrowError(
+      new RegExp(
+        `^the Thinking block of message m4 is not mounted after ${MOUNT_SCROLLS} scrolls of its row into the ` +
+          "transcript viewport: .*\\(Deferred\\.tsx\\).*reasoning part$",
+      ),
+    );
   });
 });
