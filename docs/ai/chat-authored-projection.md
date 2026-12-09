@@ -203,8 +203,9 @@ marshals it back, so every key is kept). Inspect on a flagged row shows
   (`session/prompt.ts:1047`), and expands a plain-text file part into flagged
   text placed before the file part (`:789-805`). A client that lists such a
   file part ahead of its text part therefore puts the flagged part on the wire
-  before the authored one, and until the authored part arrives (a sub-second
-  window) the row passes `showsSyntheticMarker` and fails `hasAuthoredText`.
+  before the authored one. Until the authored part arrives (the window's
+  duration was not measured; it lasts until the later parts arrive) the row
+  passes `showsSyntheticMarker` and fails `hasAuthoredText`.
   The row settles by itself. The composer's `buildParts`
   (`chat/createSend.ts`) and the Go verbs (`pkg/web/verbs.go`) list the text
   first, and so does upstream's own `resolvePromptParts` (`prompt.ts:159`);
