@@ -26,8 +26,8 @@ proxy. It applies to the controller (`server`) and to `local-server` via
 - **`oidc`** *(recommended)* — delegate to any OIDC provider (Google, Okta, Auth0,
   Keycloak, Entra). No password store; MFA is inherited from the provider.
   Requires an `--auth-allowed-emails` and/or `--auth-allowed-domains` allow-list.
-- **`passphrase`** — a single shared passphrase (`--auth-passphrase`, or the
-  `VH_AUTH_PASSPHRASE` env var) for quick setups.
+- **`passphrase`** — a single shared passphrase (the `VH_AUTH_PASSPHRASE` env
+  var, or `--auth-passphrase`) for quick setups.
 - **`trust-proxy`** — *opt-in*; trust an identity header (e.g. `--auth-trust-proxy
   X-Forwarded-Email`) set by your own oauth2-proxy / Authelia. Off by default so it
   can never become an accidental bypass; pair it with a private/loopback bind.
@@ -35,10 +35,11 @@ proxy. It applies to the controller (`server`) and to `local-server` via
 Example (controller with Google SSO, one login shared across all worker subdomains):
 
 ```bash
-vh-solara server --addr :8080 --daemon-addr :8081 --host-pattern '$ID.mysite.com' \
+VH_AUTH_OIDC_CLIENT_SECRET="$OIDC_CLIENT_SECRET" vh-solara server \
+    --addr :8080 --daemon-addr :8081 --host-pattern '$ID.mysite.com' \
     --auth-mode oidc \
     --auth-oidc-issuer https://accounts.google.com \
-    --auth-oidc-client-id "$OIDC_CLIENT_ID" --auth-oidc-client-secret "$OIDC_CLIENT_SECRET" \
+    --auth-oidc-client-id "$OIDC_CLIENT_ID" \
     --auth-oidc-redirect-url https://app.mysite.com/auth/callback \
     --auth-allowed-domains mysite.com \
     --auth-cookie-domain .mysite.com
@@ -66,12 +67,13 @@ bind loopback.
 
 ## Worker registration secret
 
-`--worker-secret` on the controller (or the `VH_WORKER_SECRET` env var) requires
+`VH_WORKER_SECRET` on the controller (or the `--worker-secret` flag) requires
 each `client-daemon` to present a matching `VH_CONTROLLER_SECRET` (the preferred
 route: a non-empty variable wins over the flag) or, for compatibility,
 `--controller-secret`, whose value is exposed in the daemon's process arguments
-to other processes of the same user. The secret is sent as the
-`X-VH-Worker-Secret` header and checked in constant time, before it can register.
+to other processes of the same user; the daemon warns when that flag is set.
+The secret is sent as the `X-VH-Worker-Secret` header and checked in constant
+time, before it can register.
 This is independent of user auth and guards
 the separate worker-registration listener (`--daemon-addr`) against rogue worker
 registration / subdomain squatting. Empty (the default) = open registration —

@@ -145,8 +145,8 @@ controller as the `X-VH-Worker-Secret` header. Prefer the `VH_CONTROLLER_SECRET`
 environment variable: the value then stays out of the daemon's process
 arguments, and a non-empty variable wins over the flag. `--controller-secret`
 puts the value in the daemon's process arguments, where other processes of the
-same user can read it. Whether that flag is kept with a warning, deprecated or
-refused is an open decision (backlog [`P1-AUTH-003`](docs/planning/backlog.md)).
+same user can read it; the flag is kept for compatibility, and the daemon warns
+when it is set (backlog [`P1-AUTH-003`](docs/planning/backlog.md)).
 The trade-off of the environment route is that the daemon's environment is
 readable by other processes of the same user, and the daemon's child processes
 inherit the variable — among them OpenCode, terminal shells, repo-declared
@@ -169,7 +169,7 @@ Start the daemon on each developer machine. Three web UI backends are available 
 #### vh (built-in stateful UI)
 
 ```bash
-# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+# VH_CONTROLLER_SECRET must match the controller's VH_WORKER_SECRET.
 VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
     --web vh \
     --controller ws://server:8081/vh-solara/ws \
@@ -212,7 +212,7 @@ never spawns a second OpenCode; it fails fast and keeps serving (see "State &
 files" for the lock files).
 
 ```bash
-# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+# VH_CONTROLLER_SECRET must match the controller's VH_WORKER_SECRET.
 VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon --web vh --opencode-detached \
     --controller ws://server:8081/vh-solara/ws --id my-dev-01
 # pidfile + log live under the state dir (see "State & files"); <project> is sha1(cwd)
@@ -223,7 +223,7 @@ Alternatively, run OpenCode as its **own** service and point vh at it
 
 ```bash
 # opencode.service runs e.g.:  opencode serve --port 4096 --hostname 127.0.0.1
-# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+# VH_CONTROLLER_SECRET must match the controller's VH_WORKER_SECRET.
 VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon --web vh \
     --opencode-url http://127.0.0.1:4096 \
     --opencode-restart-cmd 'systemctl --user restart opencode' \
@@ -262,7 +262,7 @@ in the vh unit so a self-update's exit is picked up.
 #### Default: OpenCode Web
 
 ```bash
-# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+# VH_CONTROLLER_SECRET must match the controller's VH_WORKER_SECRET.
 VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
     --controller ws://server:8081/vh-solara/ws \
     --id my-dev-01 \
@@ -274,7 +274,7 @@ VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
 #### Legacy: OpenChamber
 
 ```bash
-# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+# VH_CONTROLLER_SECRET must match the controller's VH_WORKER_SECRET.
 VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
     --web openchamber \
     --controller ws://server:8081/vh-solara/ws \
