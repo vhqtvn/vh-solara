@@ -462,3 +462,159 @@ Commands ran in the session that wrote this section, read-only, against the work
 - **The commit plan grew by one step.**: three commits were pending at writing; the P5 commit landed first, so the sequence is four steps with the first done. source=lines 212 and 240–244 against `git log --oneline -12`, confidence=high, type=fact
 - **One sentence of the ledger row is now narrower than the row.**: "Validation plan per item is NOT stated at intake" still holds for the intake, and item 4 has stated a validation plan since this update. Left as written and named here. source=`Read docs/planning/backlog.md:91`, confidence=high, type=fact
 - **Contradictions between the hand-off and the tree: none detected.** The commit, parent, files and line counts the coordinator supplied match `git show`.
+
+---
+
+## S5 landing update (2026-12-10)
+
+Dated addendum to the record above, written after the Go e2e harness slice S5 landed. It supersedes the passages listed under "Superseded passages": the status text that says the discarded `Daemon.Start()` errors stay unresolved, and the follow-up that points at that slice. Those passages stay as written, because they are the dated observations of the sessions that wrote them. Nothing here upgrades them, and no run from those sessions is re-labelled as verification of the changed bytes.
+
+**Evidence tiers in this section.** **Verified** rows were re-derived in the session that wrote this section, read-only, against the working tree at `decfba79938679e5ee0b992df26ad7c5236a1928` (`main`), which is HEAD. **Carried** rows rest on the S5 build's report as the coordinator handed it over. No test, build or probe was repeated. The commands that ran were read-only inspection (git log, show, rev-parse, status, merge-base; reads of the cited files) and the backlog normalizer's `--check`. The session was the `build` agent, dispatched by the read-only coordinator; it made no commit and no git mutation.
+
+**Dates.** The commit's author and committer date is 2026-12-10 14:23:59 +0700, which is 2026-12-10 07:23:59 UTC. This section was written on 2026-12-10 (+0700), minutes after the commit; the host clock read `2026-12-10T14:28:38+07:00` at the reading taken during this update. The section is dated by the commit's day, 2026-12-10. The heading was first written with the date the section was ordered with, 2026-12-09, and was corrected to the commit's date on 2026-12-10, on the coordinator's instruction.
+
+### Landing
+
+- **Commit.** `decfba79938679e5ee0b992df26ad7c5236a1928`, parent `872200091fcf89be8e5ba0bce07752d8e5985cce`, subject `tests: surface the e2e controller user-port startup error`. Verified: it is HEAD, and `df9f7cca` is its ancestor. Whether it went through the gated commit was not supplied to this section and was not re-derived.
+- **Review.** `approve`, four leaves, 0 block, 6 defer, 7 drop. Static only: no reviewer could re-run a Go command. Carried from the coordinator; the defers and the drops were not itemized in the hand-off.
+- **Files** (verified, `git show --numstat`): `tests/e2e/harness.go` +105/−6, `tests/e2e/harness_test.go` +233/−0, `tests/e2e/multiproject_latency_test.go` +1/−2, `tests/e2e/status_transport_s1_test.go` +1/−2. Four files, +340/−10, all under `tests/e2e/`.
+
+### Superseded passages
+
+Line numbers are those of this file with this section appended at its end; every earlier line is where it was. The lines were found by a search for `Start()`; line 198 carries no such text and is reached through line 349, the P5 update's own row for it.
+
+Passages that say the discarded `Daemon.Start()` errors stay unresolved:
+
+| Line | Passage as written | Status now |
+|---|---|---|
+| 198 | follow-up 21, "Go e2e harness structural fix (section 8); diagnostic slice in flight" | both diagnostic slices have landed, `df9f7cca` and `decfba79`; the structural fix and the remainders below are open |
+| 349 | the P5 table's row for line 198: "the structural fix and the `Daemon.Start()` error slice remain open" | the `Daemon.Start()` error slice has landed as `decfba79`; the structural fix remains open |
+| 385 | "The discarded `Daemon.Start()` errors stay. Three sites still drop the returned error … No `Daemon.Start()` control flow changed." | true of `df9f7cca`. Superseded: at all three sites the error now reaches the caller as the cause, before the readiness timeout |
+| 412 | "the listen/release port race and the discarded `Daemon.Start()` errors remain unresolved" | the row's head now reads: two diagnostic slices landed, the port race unresolved, the rest listed under "Still open" |
+| 415 | "**Also owed:** surface the returned `Daemon.Start()` errors at the three sites …", with its validation plan | done as `decfba79`. The plan's conflict case is the retained test `TestStartClusterUserPortHeldSurfacesBindError` (carried) |
+| 422 | ledger change 1, quoting the head "… and the discarded `Daemon.Start()` errors remain unresolved." | a true description of the P5 update's edit; the head it quotes has since been replaced |
+| 424 | ledger change 3, quoting "Also owed. Surface returned `Daemon.Start()` errors while awaiting readiness at …" | the same; the passage it describes is replaced in the row |
+| 428 | "item 4 now carries a validation plan for the `Daemon.Start()` error slice" | the same; the row no longer carries that plan as owed. It records the plan's result |
+| 444 | the Verification row "The three discarded `Daemon.Start()` errors and the 10 s readiness waits" | true of `df9f7cca`; superseded by this section's verification table |
+
+Left as written, because still true:
+
+- Line 359 (which points at line 42): the structural fix for the Go e2e harness has not landed.
+- Line 414: still owed — hold the reserved listeners instead of releasing them, which needs a seam in `pkg/server/daemon.go`.
+- Line 384: the port race stays, and `log.Fatalf` is still at `pkg/server/daemon.go:273-274`. Its `tests/e2e/harness.go:191-198` pointer is at `df9f7cca`; at `decfba79` the two `freeAddr()` calls are at `:211` and `:216`.
+- Line 386: nothing under `pkg/` changed — true of `df9f7cca`, and `decfba79` changes nothing there either.
+- Lines 400–408: the review limits of `df9f7cca`. They are limits of that commit, not of `decfba79`.
+- Lines 164–170: the diagnosis and its locators at `0ad6a10`.
+
+### What the slice does
+
+Verified by reading at `decfba79`; nothing was run.
+
+- **One controller step for all three boot sites.** `startController` (`tests/e2e/harness.go:569-577`) is called at `harness.go:286`, `tests/e2e/multiproject_latency_test.go:161` and `tests/e2e/status_transport_s1_test.go:132`. The former `go func() { _ = d.Start() }()` is gone from all three, and no site under `tests/e2e/` discards `Daemon.Start()` any more. The other `.Start()` calls there start worker agents.
+- **How the error travels.** `Daemon.Start()` runs on its own goroutine and sends its error to a one-slot buffered channel. The unchanged `waitHTTP` readiness wait runs on a second goroutine. `awaitControllerStart` (`:589-601`) returns a Start error as `user-port server failed to start: …` as soon as one has landed, before the readiness timeout, and returns the readiness result otherwise: nil on the first 200, or the wait's own timeout error. When both settle together the Start error wins, through a non-blocking look at the Start channel after readiness (`:594-598`).
+- **The timeout is named and unchanged.** `controllerReadyTimeout = 10 * time.Second` (`:534`) replaces the three literal `10*time.Second`.
+- **A test-only seam.** The unexported option `withPinnedUserAddr` (`:175`) sets `clusterOptions.userAddr` (`:105`). The boot then uses that address as is and reserves no user port (`:208-215`). Every exported option leaves it empty, and an ordinary boot still reserves both ports with `freeAddr()`.
+- **The callers keep their messages.** `StartClusterWithOptions` returns `controller did not come up: …` (`harness.go:286-288`); `startMPClusterShaped` calls `cancel()` and fails with `mp controller did not come up: …` (`multiproject_latency_test.go:161-164`); `startS1Daemon` fails with `s1 controller did not come up: …` (`status_transport_s1_test.go:132-134`).
+- **Three retained tests** in `tests/e2e/harness_test.go`:
+  - `TestStartClusterUserPortHeldSurfacesBindError` (`:269`) holds the user port, pins it and boots through the real `StartClusterWithOptions`. It asserts a nil Cluster, an error carrying this OS's own bind text (derived by a second listen, `assertUserPortBindFailure` at `:458`), no "timeout waiting for", and an elapsed time under half the readiness timeout.
+  - `TestStartControllerForeignReadyDoesNotMaskStartError` (`:309`) puts a foreign 200 on the port and drives `startController` directly.
+  - `TestAwaitControllerStart` (`:370`) pins the resolver with four subtests: a Start error ends the wait while readiness is pending; readiness passes through as nil, and as its own timeout error; with both settled the Start error wins on every draw.
+
+### What the slice does not do
+
+These are the remainders (a) to (f) now listed in `P2-HARNESS-003` item 4. Each behaviour is carried from the review as the coordinator handed it over; each locator was verified by reading.
+
+- **(a) The listen/release free-port race stays.** Listener ownership is unchanged: `freeAddr()` still listens, reads the address and closes the listener (`tests/e2e/harness.go:475-482`), so another process can take the port before the daemon binds it. A registration-port failure still ends in `log.Fatalf` (`pkg/server/daemon.go:273-274`). Holding the reserved listeners needs a seam in `pkg/server`. The same reservation pattern sits in `tests/integration/opencode_lifecycle_test.go:155`, `pkg/agent/daemon_version_test.go:343` and `tests/e2e/status_transport_s1_test.go:122-128`.
+- **(b) A late Start error is still dropped.** A Start error that lands after the readiness branch's non-blocking look (`tests/e2e/harness.go:594-598`) is dropped. No test covers that ordering.
+- **(c) The abandoned readiness goroutine is not bounded.** `waitHTTP` uses `http.DefaultClient`, which has no timeout (`tests/e2e/harness.go:502`). The readiness goroutine left behind on a Start failure is therefore not bounded by the ten-second comment (`:561-564`); it keeps probing to its deadline.
+- **(d) A failed controller boot leaves the worker-side servers up.** It returns without `cancel()` or `c.Close()` (`tests/e2e/harness.go:286-288`), so the servers it had started stay up, as the test's own comment says (`tests/e2e/harness_test.go:264-268`). This is pre-existing; the retained boot test now exercises it once per lane-3 run.
+- **(e) Two test gaps.** The foreign-200 test holds each 200 back for 2 s (`tests/e2e/harness_test.go:318-322`), so it never exercises an immediate foreign response. The settle-together tie is pinned only at the resolver level (`:420-429`).
+- **(f) The integration and agent-test sites are untouched.** `tests/integration/opencode_lifecycle_test.go`, `tests/integration/notify_lifecycle_test.go` and `pkg/agent/daemon_version_test.go` are not in the commit, and no commit after `df9f7cca` has touched `tests/integration` or `pkg/agent`.
+
+### Evidence and its binding
+
+All carried: build-reported, and none of it re-run for this section.
+
+- gofmt clean; `go build` OK; `go vet` OK.
+- Full lane 3: `ok` in 184.562 s. `pkg/fixtures`: ok.
+- The new tests: 20/20.
+- The forced conflict fails in about 6 ms with the bind error. On the boot-site bytes of `87220009` the same test took 10.01 s and showed only the timeout. (The hand-off says "HEAD's boot-site bytes"; HEAD before the commit is the parent.)
+- **Binding.** The runs were taken on the working tree at `87220009` plus the four files, and the committed tree is identical (carried). The commit-side half is verified: the parent is `87220009`, the change set is exactly those four files, and the working tree was clean at `decfba79`, so the tree at `decfba79` is the tree at `87220009` plus those four files.
+- **Not supplied with the hand-off**, so not recorded as more than the hand-off says: the package scope of `go build` and `go vet`, the command line of the lane-3 run, and how the 20 are composed (the file holds three tests, one with four subtests). No other lane was reported.
+
+### Review limits
+
+- **The review was static only.** No reviewer could re-run a Go command, so the approval rests on reading. Every number under "Evidence" is the build's, not a reviewer's re-run.
+- **The outcome is carried, not itemized.** `approve`, four leaves, 0 block, 6 defer, 7 drop. The six defers were not mapped one to one in the hand-off; the remainders (a) to (f) are the coordinator's list of what is still open, not a transcription of the review.
+- **What the tests do not show** (read, not run): the boot test returns no Cluster and, by its own comment (`tests/e2e/harness_test.go:264-268`), leaves the worker-side servers it started up for the rest of the binary; the foreign-200 test drives `startController` directly, not a cluster boot; and no test covers a Start error that lands late.
+
+### What is still open
+
+`P2-HARNESS-003` stays `todo` under `Later`, on the coordinator's instruction. The landing does not complete it. Item 4 now reads: two diagnostic slices landed, `df9f7cca` and `decfba79`; the listen/release port race remains unresolved; the rest of what is open is listed as (a) to (f).
+
+| # | What is open | Trigger in the row |
+|---|---|---|
+| (a) | The listen/release free-port race: listener ownership, a seam in `pkg/server` | `path_touched(pkg/server/daemon.go)`, or the next silent CI death |
+| (b) | A Start error landing after the non-blocking look is dropped; no test covers it | `path_touched(tests/e2e/harness.go)`, or a boot that goes ready against a foreign listener and then fails further on |
+| (c) | `waitHTTP` on `http.DefaultClient`; the abandoned readiness goroutine is not bounded | `path_touched(tests/e2e/harness.go)`, or a lane-3 run held past its deadline by a probe that is accepted and never answered |
+| (d) | A failed controller boot leaves the worker-side servers up | `path_touched(tests/e2e/harness.go)`, or the orphaned servers interfering with a later test |
+| (e) | Two test gaps: the delayed foreign 200; the tie pinned only at the resolver | `path_touched(tests/e2e/harness_test.go)`, or the next change to the readiness probe |
+| (f) | The integration and agent-test sites are untouched | `path_touched(the file each sits in)` |
+
+The item's own trigger keeps its form, `path_touched(tests/e2e/harness.go)`, or the next silent CI death. The triggers of (a) to (f) are this update's wording, on the coordinator's instruction to list each remainder with its trigger. Three of them, on (b), (c) and (d), name `tests/e2e/harness.go`, the file `decfba79` has just touched, so they read as fired.
+
+### Ledger change in this update
+
+One row, `P2-HARNESS-003`, item 4 of its Notes cell (`docs/planning/backlog.md:92`). Its status, its section, its other five items and the intake disclosure are unchanged. Five passages changed:
+
+1. The head. "diagnostic slice landed as `df9f7cca`: targeted standard-log forwarding only. The listen/release port race and the discarded `Daemon.Start()` errors remain unresolved." became "two diagnostic slices landed: `df9f7cca` (targeted standard-log forwarding only) and `decfba79` (the discarded `Daemon.Start()` errors surfaced at the three e2e boot sites; diagnostics only). The listen/release port race remains unresolved; what else is still open is listed under "Still open" below."
+2. Two labels inside the `df9f7cca` paragraph. "Scope held:" became "Scope held in `df9f7cca`:", and "Limits (review findings, non-blocking):" became "Limits of `df9f7cca` (review findings, non-blocking):". The sentences under them, "no `Daemon.Start()` control-flow change" and the overlay-probe limit, are true of that commit and now read as its.
+3. "Still owed: hold the reserved listeners …" and "Also owed. Surface returned `Daemon.Start()` errors … stay unchanged." became one "Landed as `decfba79`" passage (the four files, how the error travels, the seam, the three tests, diagnostics only, the validation, the review), followed by "Still open after `decfba79`, each with its trigger." with (a) to (f). The three boot-site pointers at `df9f7cca` (`harness.go:264`, `multiproject_latency_test.go:160`, `status_transport_s1_test.go:132`) went with the passage they belonged to; the integration and agent-test pointers moved into (f).
+4. The line-number note. "except the pointers added with the landing, which are at `df9f7cca`" became "except the pointers added with the P5 landing, which are at `df9f7cca`, and those added with the `decfba79` landing, which are at `decfba79`; at `decfba79` the `tests/e2e/harness.go:178` discard site is `:194` and the two `freeAddr()` calls of `:190-197` are at `:211` and `:216`".
+5. The trigger. "armed since the P5 slice landed as `df9f7cca`," became "armed since the P5 slice landed as `df9f7cca` and again by `decfba79`,".
+
+Left as written on purpose: the "Symptom:", "Cause:" and frequency sentences, which are true at `0ad6a10`; the rest of the `df9f7cca` landing description; "Validation plan per item is NOT stated at intake", which still describes the intake; and the grouping sentence.
+
+### Commit sequence for this update
+
+The ledger alone, then this record, as the `backlog` skill's rule requires: the ledger travels in a backlog-only commit and nothing else rides in it. The normalizer's `--check` exits 0 with `Pending file updates: none` before and after the ledger edit, so there is no archive-companion commit this time.
+
+1. `docs/planning/backlog.md` alone: pending.
+2. `docs/checkpoints/2026-12-08-out-of-lane-chat-ui-closeout.md` alone: pending.
+
+The P5 update's own sequence (its lines 369–374) is history and is not re-derived here, beyond one fact: this record is tracked, and its last commit is `6297770`.
+
+### Verification (this section)
+
+Commands ran in the session that wrote this section, read-only, against the working tree at `decfba79` plus the ledger edit and this section.
+
+| Claim | Verifying command/output | Verified |
+|---|---|---|
+| The commit, its parent, its subject | `git rev-parse HEAD` → `decfba79938679e5ee0b992df26ad7c5236a1928`; `git show --stat --format=%H%n%P%n%ci%n%ai%n%s%n%b decfba79` → that SHA, parent `872200091fcf89be8e5ba0bce07752d8e5985cce`, the subject above; `git rev-parse --abbrev-ref HEAD` → `main` | yes |
+| `df9f7cca` is an ancestor | `git merge-base --is-ancestor df9f7cca decfba79` → `exit=0` | yes |
+| Author and committer date; the host clock | the `%ci` and `%ai` fields of the same `git show` → `2026-12-10 14:23:59 +0700`, both; `date -Iseconds` → `2026-12-10T14:28:38+07:00` | yes |
+| Files and line counts | `git show --numstat --format=%h decfba79` → `105 6 tests/e2e/harness.go`, `233 0 tests/e2e/harness_test.go`, `1 2 tests/e2e/multiproject_latency_test.go`, `1 2 tests/e2e/status_transport_s1_test.go`; the `--stat` → 4 files changed, 340 insertions, 10 deletions | yes |
+| No boot site discards `Daemon.Start()` under `tests/e2e/` | Grep `\.Start\(\)` over `tests/e2e/*.go` → 7 hits: the comment at `harness.go:542`, `startErr <- d.Start()` at `:571`, four agent starts (`harness.go:303`, `multiproject_latency_test.go:182`, `notify_central_test.go:232`, `notify_ingest_test.go:295`) and `foreign.Start()` at `harness_test.go:327` | yes |
+| The three boot sites and their messages | `Read` → `startController(…)` at `harness.go:286` (returning `controller did not come up: %w` at `:287`), `multiproject_latency_test.go:161` (`cancel()` at `:162`, `mp controller did not come up: %v` at `:163`), `status_transport_s1_test.go:132` (`s1 controller did not come up: %v` at `:133`) | yes |
+| How the error travels; the named timeout | `Read tests/e2e/harness.go:530-607` → `controllerReadyTimeout = 10 * time.Second` at `:534`; `startController` at `:569-577`; `awaitControllerStart` at `:589-601`, its non-blocking look at `:594-598`; `userPortStartFailure` at `:605-607` | yes |
+| The test-only seam | `Read tests/e2e/harness.go:196-219`; Grep `withPinnedUserAddr` over `tests/e2e/*.go` → the definition at `harness.go:175`, comments at `:104`, `:169`, `:206` and `harness_test.go:252`, one call at `harness_test.go:273`; Grep `userAddr string` → `harness.go:105` | yes |
+| The three retained tests | `Read tests/e2e/harness_test.go:245-468` → the tests at `:269`, `:309`, `:370`; the subtests at `:398`, `:408`, `:414`, `:420`; the 2 s hold at `:318-322`; the orphan note at `:264-268`; `holdUserPort` at `:436`; `assertUserPortBindFailure` at `:458` | yes (read; not run) |
+| The remainders' locators | `Read` → `freeAddr()` at `harness.go:475-482` (`defer l.Close()` at `:480`); `http.DefaultClient.Do` at `:502`; the ten-second comment at `:561-564`; `log.Fatalf` at `pkg/server/daemon.go:274` | yes (the lines; each behaviour is carried) |
+| The integration and agent-test sites are untouched | `git log --oneline df9f7cca..decfba79 -- tests/integration pkg/agent` → no output; the four paths of the commit are all under `tests/e2e/` | yes |
+| Four dated pointers still hold | Grep → `TestNotifyFeedConcurrentPullsCoexistWithTunnelTraffic` at `tests/e2e/notify_feed_test.go:436`; `filterStdLog()` at `harness.go:194` and `multiproject_latency_test.go:121`; `freeAddr()` at `status_transport_s1_test.go:122` and `:126`. The rest are bound to their commits in the row's line-number note | yes (those four) |
+| The evidence bytes equal the committed tree | that the runs were taken on `87220009` plus the four files, and that the committed tree is identical | no — carried (the S5 build's report); the commit-side half is verified in the rows above |
+| gofmt, `go build`, `go vet`, full lane 3 in 184.562 s, `pkg/fixtures` ok, the new tests 20/20, about 6 ms, 10.01 s | the S5 build's report as handed over | no — carried; not re-run |
+| Review `approve`, four leaves, 0 block, 6 defer, 7 drop; static only | coordinator hand-off | no — carried; not itemized |
+| The normalizer baseline | `--check` before the edit → exit 0, `Now: 1 active rows`, `Next: 4`, `Later: 28`, `Done kept in main backlog: 12`, `2026-q4: 12 done`, `Pending file updates: none` | yes |
+| The ledger row after the edit | `--check` → exit 0 with the same counts and `Pending file updates: none`; `git diff --numstat` → `1 1 docs/planning/backlog.md`; Grep `P2-HARNESS-003` → `docs/planning/backlog.md:92`, `todo` under `Later` | yes |
+| The line numbers cited under "Superseded passages" | Grep `Start\(\)` on this file → lines 349, 385, 412, 415, 422, 424, 428, 444; `Read` → line 198 and line 414, and the file ended at line 464 | yes |
+| This record is tracked | `git log --oneline -4 -- docs/checkpoints/2026-12-08-out-of-lane-chat-ui-closeout.md` → `6297770`, `9bb7031` | yes |
+| The tree at this update | `git --no-optional-locks status --porcelain` at the start → no output: clean, nothing dirty, this session's or foreign; at the end → ` M docs/planning/backlog.md` and ` M docs/checkpoints/2026-12-08-out-of-lane-chat-ui-closeout.md` | yes |
+
+### Findings and contradictions (this section)
+
+- **The heading's date was one day early as ordered.**: the section was ordered as "S5 landing update (2026-12-09)"; the commit is dated 2026-12-10 14:23:59 +0700, in UTC as well as locally, and this section was written on 2026-12-10. The heading has since been corrected to the commit's day, 2026-12-10, and the note under "Dates" says so. source=the `%ci` and `%ai` fields of `git show`, `date -Iseconds`; confidence=high; type=fact
+- **The ledger row moved down one line.**: the P5 update cites `docs/planning/backlog.md:91`; the row is at line 92 now, with `P2-WEB-062` at line 91. source=Grep `P2-HARNESS-003` over `docs/planning`, and the T5 record's "in `Later` after `P2-WEB-061`" (`docs/checkpoints/2026-12-09-t5-authored-projection-closeout.md:208`); confidence=high; type=fact
+- **"HEAD's boot-site bytes" was read as the parent's.**: the hand-off says the same test took 10.01 s on HEAD's boot-site bytes; HEAD before the commit is `87220009`, the parent, and the hand-off's tree binding is "`87220009` plus the four files". source=the hand-off and the `%P` field; confidence=medium; type=inference
+- **The triggers of (a) to (f) are this update's wording.**: the hand-off lists what remains and asks for a trigger on each; the row's vocabulary, `path_touched` or an event, was applied. Three name a file the landing itself touched. source=the hand-off and the row's other items; confidence=medium; type=fact
+- **Contradictions between the hand-off and the tree: none** in the commit, the parent, the files and the line counts. One outside them: the heading's date (the first item).
