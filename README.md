@@ -130,24 +130,28 @@ For multi-machine remote access, set up the controller + client daemon below.
 Start the central server on a trusted machine (or via Nginx reverse proxy):
 
 ```bash
-./vh-solara server --addr :8080 --daemon-addr :8081 --host-pattern '$ID.mysite.com' \
-    --worker-secret "$VH_WORKER_SECRET" \
-    --api-token "$VH_API_TOKEN"
+# VH_WORKER_SECRET must match each worker's VH_CONTROLLER_SECRET.
+VH_WORKER_SECRET="$VH_WORKER_SECRET" VH_API_TOKEN="$VH_API_TOKEN" ./vh-solara server \
+    --addr :8080 --daemon-addr :8081 --host-pattern '$ID.mysite.com'
 ```
 
-`--worker-secret` is the shared secret that workers must match. `--api-token`
-is the bearer token for the headless `/api/workers/{id}/*` coordination API
-(or set it via the `VH_API_TOKEN` env var).
+`VH_WORKER_SECRET` is the shared secret that workers must match. `VH_API_TOKEN`
+is the bearer token for the headless `/api/workers/{id}/*` coordination API. The
+controller reads each from the environment or from its flag (`--worker-secret`,
+`--api-token`); a non-empty variable overrides the flag.
 
 **Worker side.** A `client-daemon` sends this registration secret to the
 controller as the `X-VH-Worker-Secret` header. Prefer the `VH_CONTROLLER_SECRET`
 environment variable: the value then stays out of the daemon's process
 arguments, and a non-empty variable wins over the flag. `--controller-secret`
-is kept only for compatibility: its value is visible in the daemon's process
-arguments to other processes of the same user. The trade-off of the environment
-route is that the daemon's child processes (OpenCode, terminal shells,
-repo-declared managed processes) inherit the variable, and the daemon itself has
-no file route yet (backlog [`P1-AUTH-003`](docs/planning/backlog.md)).
+puts the value in the daemon's process arguments, where other processes of the
+same user can read it. Whether that flag is kept with a warning, deprecated or
+refused is an open decision (backlog [`P1-AUTH-003`](docs/planning/backlog.md)).
+The trade-off of the environment route is that the daemon's environment is
+readable by other processes of the same user, and the daemon's child processes
+inherit the variable — among them OpenCode, terminal shells, repo-declared
+managed processes and alert command channels. The daemon still has no file
+route for the secret (same backlog row).
 
 Access the UI at `http://localhost:8080` to view and manage active workers.
 Add authentication (`--auth-mode oidc|passphrase|trust-proxy`) per
@@ -208,7 +212,8 @@ never spawns a second OpenCode; it fails fast and keeps serving (see "State &
 files" for the lock files).
 
 ```bash
-./vh-solara client-daemon --web vh --opencode-detached \
+# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon --web vh --opencode-detached \
     --controller ws://server:8081/vh-solara/ws --id my-dev-01
 # pidfile + log live under the state dir (see "State & files"); <project> is sha1(cwd)
 ```
@@ -218,7 +223,8 @@ Alternatively, run OpenCode as its **own** service and point vh at it
 
 ```bash
 # opencode.service runs e.g.:  opencode serve --port 4096 --hostname 127.0.0.1
-./vh-solara client-daemon --web vh \
+# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon --web vh \
     --opencode-url http://127.0.0.1:4096 \
     --opencode-restart-cmd 'systemctl --user restart opencode' \
     --controller ws://server:8081/vh-solara/ws --id my-dev-01

@@ -67,9 +67,12 @@ bind loopback.
 ## Worker registration secret
 
 `--worker-secret` on the controller (or the `VH_WORKER_SECRET` env var) requires
-each `client-daemon` to present a matching `--controller-secret` (or
-`VH_CONTROLLER_SECRET`), sent as the `X-VH-Worker-Secret` header and checked in
-constant time, before it can register. This is independent of user auth and guards
+each `client-daemon` to present a matching `VH_CONTROLLER_SECRET` (the preferred
+route: a non-empty variable wins over the flag) or, for compatibility,
+`--controller-secret`, whose value is exposed in the daemon's process arguments
+to other processes of the same user. The secret is sent as the
+`X-VH-Worker-Secret` header and checked in constant time, before it can register.
+This is independent of user auth and guards
 the separate worker-registration listener (`--daemon-addr`) against rogue worker
 registration / subdomain squatting. Empty (the default) = open registration —
 only safe when that listener isn't reachable by untrusted parties.
