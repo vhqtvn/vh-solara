@@ -135,10 +135,19 @@ Start the central server on a trusted machine (or via Nginx reverse proxy):
     --api-token "$VH_API_TOKEN"
 ```
 
-`--worker-secret` is the shared secret that workers must match with their own
-`--controller-secret`. `--api-token` is the bearer token for the headless
-`/api/workers/{id}/*` coordination API (or set it via the `VH_API_TOKEN` env
-var).
+`--worker-secret` is the shared secret that workers must match. `--api-token`
+is the bearer token for the headless `/api/workers/{id}/*` coordination API
+(or set it via the `VH_API_TOKEN` env var).
+
+**Worker side.** A `client-daemon` sends this registration secret to the
+controller as the `X-VH-Worker-Secret` header. Prefer the `VH_CONTROLLER_SECRET`
+environment variable: the value then stays out of the daemon's process
+arguments, and a non-empty variable wins over the flag. `--controller-secret`
+is kept only for compatibility: its value is visible in the daemon's process
+arguments to other processes of the same user. The trade-off of the environment
+route is that the daemon's child processes (OpenCode, terminal shells,
+repo-declared managed processes) inherit the variable, and the daemon itself has
+no file route yet (backlog [`P1-AUTH-003`](docs/planning/backlog.md)).
 
 Access the UI at `http://localhost:8080` to view and manage active workers.
 Add authentication (`--auth-mode oidc|passphrase|trust-proxy`) per
@@ -156,10 +165,10 @@ Start the daemon on each developer machine. Three web UI backends are available 
 #### vh (built-in stateful UI)
 
 ```bash
-./vh-solara client-daemon \
+# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
     --web vh \
     --controller ws://server:8081/vh-solara/ws \
-    --controller-secret "$VH_CONTROLLER_SECRET" \  # must match the controller's --worker-secret
     --id my-dev-01 \
     --name "My Local Desktop" \
     --opencode-bin /usr/local/bin/opencode
@@ -247,9 +256,9 @@ in the vh unit so a self-update's exit is picked up.
 #### Default: OpenCode Web
 
 ```bash
-./vh-solara client-daemon \
+# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
     --controller ws://server:8081/vh-solara/ws \
-    --controller-secret "$VH_CONTROLLER_SECRET" \  # must match the controller's --worker-secret
     --id my-dev-01 \
     --name "My Local Desktop" \
     --opencode-bin /usr/local/bin/opencode \
@@ -259,10 +268,10 @@ in the vh unit so a self-update's exit is picked up.
 #### Legacy: OpenChamber
 
 ```bash
-./vh-solara client-daemon \
+# VH_CONTROLLER_SECRET must match the controller's --worker-secret.
+VH_CONTROLLER_SECRET="$VH_CONTROLLER_SECRET" ./vh-solara client-daemon \
     --web openchamber \
     --controller ws://server:8081/vh-solara/ws \
-    --controller-secret "$VH_CONTROLLER_SECRET" \  # must match the controller's --worker-secret
     --id my-dev-01 \
     --name "My Local Desktop" \
     --chamber 'cd /opt/openchamber && bun run node_modules/@openchamber/web/server/index.js'
