@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -109,10 +110,7 @@ func newClientDaemonRuntime() *clientDaemonRuntime {
 	}
 	// Registration secret (if the controller requires one). Env wins so it
 	// needn't appear in the process args.
-	secret := daemonControllerSecret
-	if v := os.Getenv("VH_CONTROLLER_SECRET"); v != "" {
-		secret = v
-	}
+	secret := resolveControllerSecret(daemonControllerSecret, os.Getenv, func(msg string) { log.Print(msg) })
 	if secret != "" {
 		rt.headerMap["X-VH-Worker-Secret"] = secret
 	}
@@ -132,4 +130,27 @@ func newClientDaemonRuntime() *clientDaemonRuntime {
 
 	rt.webPort = daemonWebPort
 	return rt
+}
+
+// controllerSecretFlagWarning is the one startup warning emitted when
+// --controller-secret carries a value. It is a constant on purpose: it is
+// never built from the secret.
+const controllerSecretFlagWarning = "WARNING: --controller-secret is set: its value is visible in this process's arguments to other processes of the same user. The flag is kept for compatibility; prefer the VH_CONTROLLER_SECRET environment variable."
+
+// resolveControllerSecret returns the registration secret the daemon sends as
+// X-VH-Worker-Secret ("" when none). A non-empty VH_CONTROLLER_SECRET wins
+// over the flag, so the secret needn't appear in the process args.
+//
+// getenv is the environment lookup (os.Getenv in production). warn receives
+// exactly one warning when flagValue is non-empty: the flag leaves the value
+// readable in this process's arguments even when the environment overrides
+// it, so the warning keys on the flag alone, never on which route won.
+func resolveControllerSecret(flagValue string, getenv func(string) string, warn func(string)) string {
+	if flagValue != "" {
+		warn(controllerSecretFlagWarning)
+	}
+	if v := getenv("VH_CONTROLLER_SECRET"); v != "" {
+		return v
+	}
+	return flagValue
 }

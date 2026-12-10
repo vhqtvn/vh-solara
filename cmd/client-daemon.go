@@ -299,7 +299,7 @@ func reapOwnedOpenCode(cmd *exec.Cmd, gate *ownedExitGate, life *oclife.Lifecycl
 func init() {
 	clientDaemonCmd.Flags().StringVarP(&daemonController, "controller", "c", "ws://localhost:8080/vh-solara/ws", "Controller websocket URL")
 	clientDaemonCmd.Flags().StringSliceVarP(&daemonHeaders, "header", "H", []string{}, "Custom headers to pass to the controller")
-	clientDaemonCmd.Flags().StringVar(&daemonControllerSecret, "controller-secret", "", "Registration secret the controller requires (sent as X-VH-Worker-Secret; prefer the VH_CONTROLLER_SECRET env var)")
+	clientDaemonCmd.Flags().StringVar(&daemonControllerSecret, "controller-secret", "", "Registration secret the controller requires (sent as X-VH-Worker-Secret). Kept for compatibility: the daemon warns when it is set, because the value is visible in the daemon's process arguments to other processes of the same user. Prefer the VH_CONTROLLER_SECRET env var")
 	clientDaemonCmd.Flags().StringVar(&daemonWorkerID, "id", "", "Worker ID (required)")
 	clientDaemonCmd.MarkFlagRequired("id")
 	clientDaemonCmd.Flags().StringVar(&daemonWorkerName, "name", "", "Worker Name (auto-generated if empty)")
