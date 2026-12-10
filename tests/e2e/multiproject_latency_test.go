@@ -157,9 +157,8 @@ func startMPClusterShaped(t *testing.T, wsShaper *mpLinkConfig) *mpCluster {
 	}
 	d := server.NewDaemon(userAddr, daemonAddr, mpWorkerHostPattern)
 	d.APIToken = c.APIToken
-	go func() { _ = d.Start() }()
 	c.ControllerURL = "http://" + userAddr
-	if err := waitHTTP(c.ControllerURL+"/api/coord/workers", c.APIToken, 200, 10*time.Second); err != nil {
+	if err := startController(d, c.ControllerURL+"/api/coord/workers", c.APIToken, controllerReadyTimeout); err != nil {
 		cancel()
 		t.Fatalf("mp controller did not come up: %v", err)
 	}

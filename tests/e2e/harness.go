@@ -98,6 +98,11 @@ type clusterOptions struct {
 	regSecret    string
 	notifyStore  string
 	notifyIngest time.Duration
+
+	// userAddr, when non-empty, is used as the controller's user-facing
+	// address as is — the boot then reserves no port for it. Test-only (see
+	// withPinnedUserAddr); every exported option leaves it empty.
+	userAddr string
 }
 
 // WithHostPattern sets the controller daemon's host-based provisioning
@@ -161,6 +166,16 @@ func WithNotifyIngest(poll time.Duration) ClusterOption {
 	return func(o *clusterOptions) { o.notifyIngest = poll }
 }
 
+// withPinnedUserAddr makes the boot use addr as the controller's
+// user-facing address instead of reserving a free port. It is the test-only
+// seam behind TestStartClusterUserPortHeldSurfacesBindError: a test that
+// already holds addr can drive the real startup path into the user-port bind
+// failure. Unexported on purpose — no exported option reaches
+// clusterOptions.userAddr, and an ordinary boot never sets it.
+func withPinnedUserAddr(addr string) ClusterOption {
+	return func(o *clusterOptions) { o.userAddr = addr }
+}
+
 // StartCluster brings the whole stack up and waits until the worker is online.
 // It preserves the historical signature: identical to StartClusterWithOptions
 // with no options.
@@ -187,10 +202,16 @@ func StartClusterWithOptions(opts ...ClusterOption) (*Cluster, error) {
 
 	// 1b. Reserve the controller's loopback ports up front (independent of
 	// the worker section; the notify-hub S2 arming below needs the real
-	// daemon address for the controller-mode posture).
-	userAddr, err := freeAddr()
-	if err != nil {
-		return nil, err
+	// daemon address for the controller-mode posture). A pinned user
+	// address (withPinnedUserAddr, test-only) is taken as is, so the test
+	// that pinned it can be the one holding the port.
+	var err error
+	userAddr := cfg.userAddr
+	if userAddr == "" {
+		userAddr, err = freeAddr()
+		if err != nil {
+			return nil, err
+		}
 	}
 	daemonAddr, err := freeAddr()
 	if err != nil {
@@ -261,9 +282,8 @@ func StartClusterWithOptions(opts ...ClusterOption) (*Cluster, error) {
 	}
 	c.Daemon = d
 	c.DaemonAddr = daemonAddr
-	go func() { _ = d.Start() }()
 	c.ControllerURL = "http://" + userAddr
-	if err := waitHTTP(c.ControllerURL+"/api/coord/workers", c.APIToken, 200, 10*time.Second); err != nil {
+	if err := startController(d, c.ControllerURL+"/api/coord/workers", c.APIToken, controllerReadyTimeout); err != nil {
 		return nil, fmt.Errorf("controller did not come up: %w", err)
 	}
 
@@ -505,4 +525,83 @@ func waitWorkerOnline(c *Cluster, timeout time.Duration) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("worker %s did not come online within %s", c.WorkerID, timeout)
+}
+
+// --- controller boot ---
+
+// controllerReadyTimeout bounds each cluster boot's wait for the
+// controller's user edge to answer its readiness probe.
+const controllerReadyTimeout = 10 * time.Second
+
+// startController boots the controller daemon d and waits for its user edge
+// to answer the readiness probe at url (GET → 200, bearer-authenticated). It
+// is the controller step of all three cluster-boot sites.
+//
+// It replaces the boot sites' former
+//
+//	go func() { _ = d.Start() }()
+//	… waitHTTP(url, bearer, 200, timeout)
+//
+// whose discard made a user-port bind failure invisible. Daemon.Start
+// returns the error of the user-port listener (http.ListenAndServe on d.Addr)
+// and nothing read it, so a rebound user port showed only as the readiness
+// wait running out its whole timeout: "controller did not come up: timeout
+// waiting for …: connection refused".
+//
+// How the error travels, and what stays as it was:
+//
+//   - Start blocks for the life of the user-port server — it returns only
+//     when that server fails or stops — so it runs on its own goroutine,
+//     never on the boot's. Its error goes to a one-slot buffered channel, so
+//     that goroutine never blocks on the send; on a healthy boot Start never
+//     returns and the channel stays empty.
+//   - The readiness wait is the unchanged waitHTTP on a second goroutine;
+//     awaitControllerStart returns whichever settles first. A Start error
+//     therefore ends the wait at once, as the explicit cause, before the
+//     timeout. (The poll goroutine is then left to finish on its own — at
+//     its deadline, at most `timeout` after the boot. waitHTTP has no
+//     cancellation, and those are the same probes the old boot made for the
+//     whole timeout.)
+//   - The server goroutine calls no testing method. The error is returned;
+//     the caller owns the t.Fatal or the returned error.
+//   - A successful boot behaves as before: the same probes at the same
+//     cadence, nil on the first 200.
+func startController(d *server.Daemon, url, bearer string, timeout time.Duration) error {
+	startErr := make(chan error, 1)
+	go func() { startErr <- d.Start() }()
+
+	ready := make(chan error, 1)
+	go func() { ready <- waitHTTP(url, bearer, 200, timeout) }()
+
+	return awaitControllerStart(startErr, ready)
+}
+
+// awaitControllerStart resolves the controller step from its two
+// settlements: ready carries the readiness wait's result, startErr the error
+// Daemon.Start returned. It returns as soon as either arrives — the
+// readiness result, except that a Start error is the outcome whenever one
+// has landed. That includes settling together: a 200 that arrives with a
+// Start error came from whatever else holds the user port (the
+// released-reservation race, P2-HARNESS-003 item 4 — not fixed here), not
+// from this controller, and reporting the bind failure beats a false
+// "ready" against a foreign listener. The look at startErr after readiness
+// is non-blocking, so a healthy boot pays nothing for it.
+func awaitControllerStart(startErr, ready <-chan error) error {
+	select {
+	case err := <-startErr:
+		return userPortStartFailure(err)
+	case err := <-ready:
+		select {
+		case serr := <-startErr:
+			return userPortStartFailure(serr)
+		default:
+		}
+		return err
+	}
+}
+
+// userPortStartFailure wraps the error Daemon.Start returned, naming the
+// listener it came from.
+func userPortStartFailure(err error) error {
+	return fmt.Errorf("user-port server failed to start: %w", err)
 }

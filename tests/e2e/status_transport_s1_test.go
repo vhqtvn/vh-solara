@@ -129,8 +129,7 @@ func startS1Daemon(t *testing.T) *server.Daemon {
 	}
 	d := server.NewDaemon(userAddr, daemonAddr, "")
 	d.APIToken = "s1-token"
-	go func() { _ = d.Start() }()
-	if err := waitHTTP("http://"+userAddr+"/api/coord/workers", "s1-token", 200, 10*time.Second); err != nil {
+	if err := startController(d, "http://"+userAddr+"/api/coord/workers", "s1-token", controllerReadyTimeout); err != nil {
 		t.Fatalf("s1 controller did not come up: %v", err)
 	}
 	return d
