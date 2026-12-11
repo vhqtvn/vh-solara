@@ -1114,8 +1114,14 @@ test("a restored reader at the exact bottom (e-ink OFF) is offered ↓ Latest at
 // during development).
 //
 // SYNTHETIC-LAYOUT label: the in-band gap is staged via the fixture tail
-// (2 rows ≈ 235px below the sl2 anchor → gap ≈ 165px at ch ≈ 394) — same
-// honest scope as (12a).
+// (ONE row ≈ 118px → gap ≈ 66px at ch ≈ 377) — same honest scope as (12a).
+// One row, not two: the gap is font-metric dependent. CI's default sans is
+// wider than the authoring machine's (it wraps sl2 to a third line, +23px),
+// and two rows left ~17px of headroom under the 200px bound — CI reded at
+// 206px on every attempt (546b14a; emulated locally through the app's
+// custom-font preference with DejaVu Sans: 206px). One row measures 66px
+// locally / 89px emulated; an un-gated recovery still pins to the tail
+// (gap 0), 42px/65px past the crux's 24px line.
 test("a turn finishing must not yank a reader restored at an anchor (servo gate)", async ({ page, request }) => {
   const tail = (op: string, rows = 2) =>
     request.post(`/oc/fixture/slow-tail?session=slow&op=${op}&rows=${rows}`, {
@@ -1128,13 +1134,13 @@ test("a turn finishing must not yank a reader restored at an anchor (servo gate)
       JSON.stringify({ v: 1, data: { slow: "sl2" } }),
     );
   });
-  const append1 = await tail("append");
+  const append1 = await tail("append", 1);
   expect(append1.ok()).toBe(true);
   await page.setViewportSize(VP);
   await page.goto(projectUrl("/?session=slow"));
   await expect(page.locator(".msg").first()).toBeVisible({ timeout: 10000 });
   await page.locator(".chat-content.ready").waitFor({ state: "visible", timeout: 10000 });
-  await page.locator('[data-mid="slt2"]').waitFor({ state: "visible", timeout: 10000 });
+  await page.locator('[data-mid="slt1"]').waitFor({ state: "visible", timeout: 10000 });
 
   // Restored, mid-content, read mode.
   await expect(page.locator("button.jump")).toBeVisible({ timeout: 3000 });

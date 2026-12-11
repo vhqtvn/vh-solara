@@ -134,20 +134,36 @@ async function setScrollTop(page: Page, value: number) {
   }, value);
 }
 
-// Position a [data-mid] row's top edge at the scroll container's top edge —
-// the exact geometry maybeRestore's anchor branch produces (delta =
-// el.top - scrollEl.top; scrollTop += delta). Used to write a mid-history
-// read anchor via the real scroll path: after this, bottommostReadFromDom
-// returns the target row (the bottommost row whose top <= 0).
+// Position a [data-mid] row's top edge just PAST the scroll container's top
+// edge — the geometry maybeRestore's anchor branch produces (delta =
+// el.top - scrollEl.top; scrollTop += delta), minus PAST_TOP_PX. Used to
+// write a mid-history read anchor via the real scroll path: after this,
+// bottommostReadFromDom returns the target row (the bottommost row whose
+// top <= 0) at EVERY flush.
+//
+// Not exactly ON the edge: Chromium snaps scrollTop writes to whole pixels
+// (measured: every sampled scrollTop is an integer, the row-top remainder
+// falls in [-0.5, +0.5]px), and the remainder is font-metric dependent. At a
+// POSITIVE fraction the debounced flushReadCursor persists the row ABOVE the
+// target, and the pagehide/visibilitychange suspend flush — which re-measures
+// in a hidden layout that shifts rows by up to ~1px — can then persist the
+// target itself: the pre-reload readAnchor and the reload's restore target
+// diverge by one row, and the post-reload poll below times out for its full
+// 8s (CI 546b14a touch drag; deterministic locally under a CI-font
+// emulation, 3 of 18 per run). PAST_TOP_PX keeps the target strictly above
+// the edge at both instants (measured within -4.5..-3.5px at each flush),
+// and once the debounced flush stores the target, the cursor's monotonic
+// rule (orderAhead) makes every later flush a no-op.
+const PAST_TOP_PX = 4;
 async function scrollRowToTop(page: Page, mid: string) {
   await page.locator(".chat-scroll").evaluate(
-    (el: HTMLElement, mid) => {
+    (el: HTMLElement, { mid, past }) => {
       const row = el.querySelector(`[data-mid="${mid}"]`) as HTMLElement | null;
       if (!row) throw new Error(`row ${mid} not found`);
       const delta = row.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      el.scrollTop += delta;
+      el.scrollTop += delta + past;
     },
-    mid,
+    { mid, past: PAST_TOP_PX },
   );
 }
 
@@ -346,11 +362,11 @@ test("reload lands on the stored read-anchor [data-mid] row", async ({ page }) =
   // sleep. Expected value derived from THIS test's geometry under the
   // bottommost-monotonic semantics (ChatView flushReadCursor persists
   // bottommostReadFromDom, the bottommost row whose top <= 0): scrollRowToTop
-  // put anchorTarget's top AT the container top, so the flush yields
-  // anchorTarget itself, or — sub-pixel rounding leaves its top a hair above
-  // 0 — the row immediately above it. Those two ids are the exact
-  // product-guaranteed set (asserting equality with anchorTarget alone is
-  // the a5/u6 mistake that reverted the first attempt).
+  // puts anchorTarget's top just PAST the container top (see its comment),
+  // so the flush yields anchorTarget itself; the row immediately above it is
+  // the sub-pixel-boundary outcome it also tolerates. Those two ids are the
+  // exact product-guaranteed set (asserting equality with anchorTarget alone
+  // is the a5/u6 mistake that reverted the first attempt).
   //
   // The 600ms floor is the debounce's settling window — the same budget the
   // retired sleep(600) granted. It is load-bearing, not cosmetic: on repeat
