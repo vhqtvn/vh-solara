@@ -149,9 +149,11 @@ async function setScrollTop(page: Page, value: number) {
 // in a hidden layout that shifts rows by up to ~1px — can then persist the
 // target itself: the pre-reload readAnchor and the reload's restore target
 // diverge by one row, and the post-reload poll below times out for its full
-// 8s (CI 546b14a touch drag; deterministic locally under a CI-font
-// emulation, 3 of 18 per run). PAST_TOP_PX keeps the target strictly above
-// the edge at both instants (measured within -4.5..-3.5px at each flush),
+// 8s (CI 546b14a touch drag; reproduced locally under a CI-font emulation
+// via the sibling restore-path tests, keyboard PageDown and reload-lands —
+// 3 of 18 per run at --repeat-each=3 — while the touch-drag red itself
+// reproduced only on CI). PAST_TOP_PX keeps the target strictly above the
+// edge at both instants (measured within -4.5..-3.5px at each flush),
 // and once the debounced flush stores the target, the cursor's monotonic
 // rule (orderAhead) makes every later flush a no-op.
 const PAST_TOP_PX = 4;
@@ -348,7 +350,8 @@ test("reload lands on the stored read-anchor [data-mid] row", async ({ page }) =
   const anchorTarget = msgIds[midIdx];
   expect(anchorTarget).toBeTruthy();
 
-  // Position the mid-history row's top at the scroll container's top. This is
+  // Position the mid-history row's top just PAST the scroll container's top
+  // (scrollRowToTop, PAST_TOP_PX). This is
   // a genuine mid-history scroll-up (not the extreme top). onScrolled fires →
   // following=false, userScrolledUp armed (intent latch), scheduleReadCursor
   // queued (leading-edge capture + 400ms debounce). The "↓ Latest" button
@@ -363,10 +366,15 @@ test("reload lands on the stored read-anchor [data-mid] row", async ({ page }) =
   // bottommost-monotonic semantics (ChatView flushReadCursor persists
   // bottommostReadFromDom, the bottommost row whose top <= 0): scrollRowToTop
   // puts anchorTarget's top just PAST the container top (see its comment),
-  // so the flush yields anchorTarget itself; the row immediately above it is
-  // the sub-pixel-boundary outcome it also tolerates. Those two ids are the
-  // exact product-guaranteed set (asserting equality with anchorTarget alone
-  // is the a5/u6 mistake that reverted the first attempt).
+  // so the flush yields anchorTarget itself. The poll's tolerated set still
+  // also admits the row immediately above it (msgIds[midIdx-1]), but that
+  // member is VESTIGIAL for the flush: it was the sub-pixel-boundary outcome
+  // while the helper parked the row AT the edge (asserting equality with
+  // anchorTarget alone was then the a5/u6 mistake that reverted the first
+  // attempt), and under PAST_TOP_PX it is no longer a reachable flush
+  // outcome. The id still matters as the stale previous-run anchor a repeat
+  // can leave in localStorage; that case is covered by the 600ms floor (next
+  // paragraph), not by this set.
   //
   // The 600ms floor is the debounce's settling window — the same budget the
   // retired sleep(600) granted. It is load-bearing, not cosmetic: on repeat
@@ -375,9 +383,9 @@ test("reload lands on the stored read-anchor [data-mid] row", async ({ page }) =
   // would pass pre-flush on it, after which the pre-reload readAnchor below
   // could diverge from what the reload restores (the fresh flush lands
   // anchorTarget between the read and the reload). Post-floor the stored
-  // value is final: either flush outcome leaves localStorage holding one of
-  // the two ids above. Bounded 4s → red if persistence breaks or a wrong
-  // row is stored.
+  // value is final: the flush leaves localStorage holding anchorTarget, its
+  // only outcome. Bounded 4s → red if persistence breaks or a wrong row is
+  // stored.
   await expect
     .poll(
       async () => {
@@ -506,9 +514,10 @@ async function establishRestoredAnchor(
   await expect(page.locator("button.jump")).toBeVisible({ timeout: 3000 });
   // Bounded signal poll for the debounced flushReadCursor write — same
   // construction as test (b) (full derivation there): the persisted value is
-  // anchorTarget or, sub-pixel, the row immediately above it. The 600ms floor
-  // covers the 400ms debounce AND forbids an early pass on the O4-surviving
-  // stale anchor of a previous repeat (which can be exactly
+  // anchorTarget alone: PAST_TOP_PX gives the flush a single outcome (the
+  // tolerated row-above id is vestigial for it — see test (b)). The 600ms
+  // floor covers the 400ms debounce AND forbids an early pass on the
+  // O4-surviving stale anchor of a previous repeat (which can be exactly
   // msgIds[midIdx-1]); post-floor the stored value is final, so the
   // pre-reload readAnchor below cannot diverge from the reload's restore
   // target. §2 positive-settling; bounded 4s → red on no/wrong persistence.
