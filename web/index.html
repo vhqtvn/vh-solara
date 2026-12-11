@@ -18,8 +18,9 @@
          background_color / theme_color in public/manifest.webmanifest (the
          splash color cannot follow a theme). That AUTHORED agreement is
          pinned mechanically — here and in host-web/index.html — by
-         tests/unit/themeColorFallbackParity.test.ts; tests/e2e/pwa.spec.ts
-         pins the POST-BOOT runtime value against the manifest. At runtime
+         tests/unit/themeColorFallbackParity.test.ts. On the BUILT, SERVED app,
+         tests/e2e/pwa.spec.ts pins both legs — the SERVED static value against
+         the served manifest, and the POST-BOOT runtime value. At runtime
          src/themeColorMeta.ts (wired in src/index.tsx) rewrites this meta to
          the ACTIVE theme's computed `--bg` — Android Chrome paints a
          standalone PWA's status bar from the main-frame meta. -->

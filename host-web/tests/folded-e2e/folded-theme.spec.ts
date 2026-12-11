@@ -21,21 +21,45 @@ import { iframeSrcs, LS_KEY, hostThemeEnvelope } from "../e2e/util";
 //      persisted theme onto <html> BEFORE the entry bundle runs. In dev the
 //      entry is `/src/index.tsx`; here it is the hashed `/host/assets/…`
 //      bundle — the route-hold proves the INLINE script's work alone, then
-//      the handoff to the minified bundle's applyHostTheme().
+//      the handoff to the minified bundle's applyHostTheme(). Theme-color
+//      rides on that same handoff, plus the one leg that exists only on the
+//      BUILT document: the value the binary SERVES.
 //   2. PICKER SMOKE: the real gear → "Theme…" → light-theme flow in the
 //      minified build (menu-first landing per ed1878a, class + light marker
-//      + color-scheme + body palette).
+//      + color-scheme + body palette) — and the theme-color meta following
+//      the pick, then flipping back on a dark pick.
 //   3. CROSS-WINDOW STORAGE SYNC: two host documents on the SAME folded
 //      origin tracking each other's picker writes live via the storage
-//      listener (zero reloads).
+//      listener (zero reloads) — theme classes and theme-color alike.
 //   4. SAME-ORIGIN KEY-SPLIT (folded-UNIQUE — physically meaningful ONLY
 //      here): host and SPA share one origin, so the storage event for a host
 //      theme write fires in the SPA document too. The vh-host:theme:v1 /
 //      vh.theme.v1 key split is what keeps the two theme systems independent;
-//      the dev posture (cross-origin mock iframe) CANNOT exercise this.
+//      the dev posture (cross-origin mock iframe) CANNOT exercise this. The
+//      live /app document's own theme-color meta is read here for the same
+//      reason: a host write must not move it.
 //
-// Production-safe like folded-restore.spec.ts: DOM + localStorage reads only
-// (no DEV bridges exist in the folded build).
+// THEME-COLOR — what this spec may and may not claim. The host document's
+// <meta name="theme-color"> is kept equal to the `--bg` its <html> computes
+// by the tail of applyHostTheme(): the cross-tree-imported, SHARED
+// web/src/themeColorMeta.ts. No PR-blocking lane builds the FOLDED host
+// bundle, so this spec is where that tail is asserted on in the artifact a
+// release ships. In the installed folded PWA this host
+// document is the main frame — the document the repo's status-bar premise
+// rests on (see web/src/themeColorMeta.ts). Each theme-color crux the dev
+// lane pins is re-proven here on its own route: the served static value
+// (scenario 1 — fold-only, since only the real binary serves this document),
+// the pre-boot static value and the boot handoff (1), the default-dark boot /
+// light pick / dark flip-back (2), the storage route in a second window (3).
+// None of them hard-codes the fallback colour: it is read from the manifest
+// the same binary serves. NOT proven here: anything about a status bar.
+// Headless browsers do not paint one — the on-device outcome is not
+// demonstrable in this lane; these assertions prove the document-side
+// contract only.
+//
+// Production-safe like folded-restore.spec.ts: DOM + localStorage reads and
+// raw `request` fetches of what the binary serves (no DEV bridges exist in
+// the folded build).
 // =============================================================================
 
 const SPA_THEME_KEY = "vh.theme.v1";
@@ -45,6 +69,70 @@ const LIGHT_ENVELOPE = hostThemeEnvelope("solarized-light");
 /** solarized-light body bg (#fdf6e3) — the same palette value the dev lane
  * asserts; proves the theme block shipped inside the folded CSS bundle. */
 const LIGHT_BG = "rgb(253, 246, 227)";
+/** The same canvas as the RAW `--bg` token — the form the runtime sync copies
+ *  VERBATIM into the theme-color meta (the dev lane's
+ *  THEME_COLOR_SOLARIZED_LIGHT). Not a shortenable hex, so every engine
+ *  serialises the computed token as exactly this literal. */
+const LIGHT_BG_TOKEN = "#fdf6e3";
+
+/** The host document's theme-color meta content and the RAW `--bg` its <html>
+ *  computes, read in ONE evaluate so the pair can never straddle an apply.
+ *  The runtime tail of applyHostTheme() copies the computed token verbatim,
+ *  so both sides are read raw — no paint normalisation. */
+const themeColorVsBg = (page: Page) =>
+  page.evaluate(() => ({
+    meta: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+    bg: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+  }));
+
+/** Poll until the document's theme-color meta AND its computed `--bg` both
+ *  read `expected` (auto-retrying: a pick applies synchronously, a storage
+ *  event lands a tick later). One call pins both halves of the contract —
+ *  the meta follows the cascade, and it follows it to the expected canvas. */
+function expectThemeColor(page: Page, expected: string, message: string) {
+  return expect
+    .poll(() => themeColorVsBg(page), { message })
+    .toEqual({ meta: expected, bg: expected });
+}
+
+/** `theme_color` of the manifest the REAL binary serves at the origin root
+ *  (the host shell links it root-absolutely — folded-manifest.spec.ts). The
+ *  static fallback's ONLY oracle in this file, never a hand-synced literal:
+ *  index.html ships exactly this colour as the pre-boot meta. */
+async function servedManifestThemeColor(page: Page): Promise<string> {
+  const m = await page.request.get("/manifest.webmanifest");
+  expect(m.status(), "GET /manifest.webmanifest → 200").toBe(200);
+  return (await m.json()).theme_color as string;
+}
+
+/** `content` of every theme-color meta in an HTML document AS SERVED, in
+ *  document order. Parsed by the browser's own HTML parser (DOMParser) on the
+ *  still-blank page — inert: no script runs, no subresource loads — so the
+ *  result is the binary's markup and nothing the entry bundle could write.
+ *  `name` is compared lower-cased so a case-variant duplicate cannot hide
+ *  from the count. */
+async function servedThemeColorMetaContents(page: Page, html: string): Promise<string[]> {
+  return page.evaluate((src) => {
+    const doc = new DOMParser().parseFromString(src, "text/html");
+    return Array.from(doc.querySelectorAll("meta"))
+      .filter((meta) => (meta.getAttribute("name") ?? "").toLowerCase() === "theme-color")
+      .map((meta) => meta.getAttribute("content") ?? "");
+  }, html);
+}
+
+/** themeColorVsBg of the same-origin /app pane's OWN document (reaching into
+ *  contentDocument is possible only in this posture — as scenario 4 already
+ *  does for the SPA's <html> class). */
+const paneThemeColorVsBg = (page: Page) =>
+  page.evaluate(() => {
+    const doc = (
+      document.querySelector("iframe.pane-iframe") as HTMLIFrameElement | null
+    )?.contentDocument;
+    return {
+      meta: doc?.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null,
+      bg: doc ? getComputedStyle(doc.documentElement).getPropertyValue("--bg").trim() : "",
+    };
+  });
 
 /** Open Settings (gear) and wait for the popover — landing on the MENU view
  * (the on-open view reset, ed1878a): a menu-only item is visible, the theme
@@ -73,6 +161,21 @@ test.describe.serial("folded-posture host theme", () => {
     const res = await page.request.get("/");
     expect(res.status(), "folded host shell served at /").toBe(200);
     const html = await res.text();
+
+    // THEME-COLOR, SERVED AND STATIC — the fold-only leg. Only the real
+    // binary serves the BUILT host document (`vite build` with
+    // VITE_HOST_FOLDED=1, whose head transform injects tags), and in the
+    // installed folded PWA THIS is the main-frame document. Exactly one meta,
+    // equal to the manifest the same binary serves: what a cold client has
+    // before the entry bundle runs. (The AUTHORED file is the unit guard's
+    // pin; this is the served artifact.)
+    const staticColor = await servedManifestThemeColor(page);
+    const served = await servedThemeColorMetaContents(page, html);
+    expect(served.length, "served host document: exactly one theme-color meta").toBe(1);
+    expect(served[0], "served theme-color meta === served manifest theme_color").toBe(
+      staticColor,
+    );
+
     const m =
       /<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(html) ??
       /<script[^>]*src="([^"]+)"[^>]*type="module"/.exec(html);
@@ -129,6 +232,14 @@ test.describe.serial("folded-posture host theme", () => {
     const cls = await page.evaluate(() => document.documentElement.className);
     expect(cls, "inline-script theme class (pre-entry-bundle)").toContain("theme-solarized-light");
     expect(cls, "inline-script light marker (pre-entry-bundle)").toContain("host-theme-light");
+    // …while theme-color is STILL the served static value, under a persisted
+    // LIGHT theme: the inline script runs before the stylesheet loads, so it
+    // cannot read `--bg`. The handoff belongs to the entry bundle — pinned
+    // right after the release.
+    expect(
+      (await themeColorVsBg(page)).meta,
+      "held (no module JS has run): theme-color is still the static fallback",
+    ).toBe(staticColor);
 
     // Release: the entry bundle boots and applyHostTheme() re-applies
     // idempotently — the classes survive the handoff (no flash back to
@@ -139,6 +250,11 @@ test.describe.serial("folded-posture host theme", () => {
     await expect(page.locator('[data-testid="host-app-root"]')).toBeVisible();
     await expect(page.locator("html")).toHaveClass(/theme-solarized-light/);
     await expect(page.locator("html")).toHaveClass(/host-theme-light/);
+    // …and the same apply handed theme-color off the static fallback to the
+    // persisted theme's canvas: the cross-tree-imported syncThemeColorMeta()
+    // tail of applyHostTheme() is present in the minified folded bundle and
+    // runs at boot (the relaunch of an installed PWA).
+    await expectThemeColor(page, LIGHT_BG_TOKEN, "theme-color after the entry bundle ran");
   });
 
   test("folded picker smoke: Settings lands on the menu; a LIGHT theme applies the real palette", async ({
@@ -150,6 +266,17 @@ test.describe.serial("folded-posture host theme", () => {
     // Fresh context → empty storage → default dark, which IS the :root
     // palette: no theme- class on <html>.
     await expect(html).not.toHaveClass(/theme-/);
+    // The static fallback, read from the manifest the binary serves — the
+    // oracle for every "moved off" / "back to" below.
+    const staticColor = await servedManifestThemeColor(page);
+    // Default-dark boot: meta === computed `--bg` === the fallback (the boot
+    // applyHostTheme() re-affirms the served value).
+    await expectThemeColor(page, staticColor, "theme-color at the default-dark boot");
+    // …and the canvas the meta must move to is NOT that fallback — otherwise
+    // "moved off" below could not tell a move from a standstill.
+    expect(LIGHT_BG_TOKEN, "light canvas differs from the static fallback").not.toBe(
+      staticColor,
+    );
 
     // gear → MENU first (the on-open view reset, ed1878a) → "Theme…" → grid.
     await openThemePicker(page);
@@ -166,6 +293,17 @@ test.describe.serial("folded-posture host theme", () => {
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
       .toBe(LIGHT_BG);
+    // The theme-color meta FOLLOWED the pick: exactly the `--bg` <html>
+    // computes — the light canvas, no longer the static dark fallback (else a
+    // standalone PWA keeps a dark status bar over a light theme).
+    await expectThemeColor(page, LIGHT_BG_TOKEN, "theme-color follows the LIGHT theme");
+
+    // …and a DARK pick flips it BACK: dark IS :root, so the meta returns to
+    // the exact value that was served. The same real picker, still open.
+    await page.locator('[data-testid="theme-dark"]').click();
+    await expect(html).not.toHaveClass(/theme-/);
+    await expect(html).not.toHaveClass(/host-theme-light/);
+    await expectThemeColor(page, staticColor, "theme-color flips back to the dark canvas");
   });
 
   test("folded cross-window sync: page B tracks page A's picker sequence live (zero reloads)", async ({
@@ -188,6 +326,19 @@ test.describe.serial("folded-posture host theme", () => {
         (window as unknown as { __themeSyncNoReload?: boolean }).__themeSyncNoReload = true;
       });
 
+      // B's theme-color meta tracks the SAME storage route (the listener calls
+      // applyHostTheme, which owns the sync tail): B's meta and `--bg` come to
+      // equal A's for the theme A has just picked — no colour literal needed,
+      // and each pick below lands on a different canvas, so a B that stood
+      // still cannot pass.
+      const expectBTracks = async (what: string) => {
+        const a = await themeColorVsBg(page); // A applied synchronously on click
+        expect(a.meta, `A: theme-color for ${what}`).toBe(a.bg);
+        await expect
+          .poll(() => themeColorVsBg(pageB), { message: `B: theme-color tracks ${what}` })
+          .toEqual(a);
+      };
+
       // Page A boots and drives the REAL picker: dark(dracula) → LIGHT →
       // default dark — B must track every transition without reloading.
       await page.goto("/");
@@ -199,16 +350,19 @@ test.describe.serial("folded-posture host theme", () => {
       await expect(htmlB, "B tracks the dark theme via the storage listener").toHaveClass(
         /theme-dracula/,
       );
+      await expectBTracks("the dark theme");
 
       await page.locator('[data-testid="theme-solarized-light"]').click();
       await expect(htmlB, "B tracks the light theme").toHaveClass(/theme-solarized-light/);
       await expect(htmlB, "B flips the light marker too").toHaveClass(/host-theme-light/);
+      await expectBTracks("the light theme");
 
       await page.locator('[data-testid="theme-dark"]').click();
       await expect(htmlB, "dark IS :root — every theme class clears in B").not.toHaveClass(
         /theme-/,
       );
       await expect(htmlB).not.toHaveClass(/host-theme-light/);
+      await expectBTracks("the default dark canvas");
 
       // No reload ever happened in B (sentinel intact) — the classes moved
       // through the storage listener, live.
@@ -233,6 +387,7 @@ test.describe.serial("folded-posture host theme", () => {
     // — the same real path scenario 2 exercises.
     await page.goto("/");
     await expect(page.locator('[data-testid="host-app-root"]')).toBeVisible();
+    const staticColor = await servedManifestThemeColor(page);
 
     // Wait for the folded self-seed /app pane to be LIVE: src assigned and
     // the SPA document fully loaded (module scripts, including its theme
@@ -293,5 +448,21 @@ test.describe.serial("folded-posture host theme", () => {
     expect(spaHtmlClass, "the host theme must not leak into the SPA document").not.toContain(
       "theme-solarized-light",
     );
+
+    // …nor may the host write reach the pane's OWN theme-color meta. The sync
+    // helper is ONE piece of shared code in both bundles
+    // (web/src/themeColorMeta.ts) that only ever touches the document it is
+    // CALLED on: after the host's light pick the /app document's meta is
+    // still in step with ITS canvas — default dark, i.e. the static fallback
+    // — while the host's has moved to the light canvas. What this proves is
+    // the pane's independence from the HOST; the SPA moving its own meta off
+    // the fallback is the web lane's pin (pwa.spec.ts — the same `npm run
+    // build` of web/), not this posture's.
+    const pane = await paneThemeColorVsBg(page);
+    expect(pane, "the pane's theme-color still follows the SPA's own theme").toEqual({
+      meta: staticColor,
+      bg: staticColor,
+    });
+    await expectThemeColor(page, LIGHT_BG_TOKEN, "…while the host's own meta moved");
   });
 });

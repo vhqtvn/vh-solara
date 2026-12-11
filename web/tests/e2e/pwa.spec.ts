@@ -1,17 +1,94 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { projectUrl } from "./util";
+
+// ── theme-color — what the tests at the top of this file pin ───────────────
+// The AUTHORED source leg (both index.html files against
+// web/public/manifest.webmanifest) belongs to tests/unit/
+// themeColorFallbackParity.test.ts. Here, on the BUILT and SERVED app, the
+// two other legs:
+//
+//   STATIC, AS SERVED (pre-boot / splash): the document the server hands out
+//   carries exactly one theme-color meta, equal to the served manifest's
+//   theme_color — the colour a cold client has before any script runs. It is
+//   read from the response TEXT, never from the booted DOM, and compared
+//   with the served manifest alone: this leg has no hand-synced colour
+//   literal. A post-boot read could not tell "the fallback was served" from
+//   "the boot repaired a missing one": on the default dark boot the runtime
+//   sync leaves that very colour in place (it skips the write when the value
+//   is unchanged), and it CREATES the meta when it finds none.
+//
+//   RUNTIME (post-boot): src/themeColorMeta.ts keeps the meta equal to the
+//   `--bg` <html> computes for the ACTIVE theme — still the fallback colour
+//   on a default dark boot, the light canvas after a persisted light boot.
+//   The runtime tests do keep hand-synced literals, only to prove WHICH
+//   theme booted; each pin is an agreement, of the meta with `--bg` or with
+//   the manifest. (The manifest-agreement check in the first runtime test
+//   leans on the default-dark boot, where the two legs coincide.)
+//
+// Headless browsers do not paint an OS status bar: the on-device outcome is
+// not demonstrable here. These prove the document-side contract only.
+
+/** `content` of every theme-color meta in an HTML document AS SERVED, in
+ *  document order. Parsed by the browser's own HTML parser (DOMParser) into a
+ *  Document separate from the page's; per MDN its `<script>` elements are
+ *  marked non-executable and it fires no events, so no app boot can have
+ *  written into it. It is not fully inert — MDN: the document can download
+ *  resources named by `<iframe>` and `<img>` elements — but that cannot alter
+ *  a meta's attributes, all this reads. `name` is matched EXACTLY, like the
+ *  runtime lookup (`querySelector('meta[name="theme-color"]')`, a
+ *  case-sensitive attribute-value match): a case-variant spelling is not
+ *  counted, so a lone one fails the pin as "no meta" — which is what the
+ *  runtime would see too. A case-variant DUPLICATE is left to the authored
+ *  guard, tests/unit/themeColorFallbackParity.test.ts, which scans lower-cased. */
+async function servedThemeColorMetaContents(page: Page, html: string): Promise<string[]> {
+  return page.evaluate((src) => {
+    const doc = new DOMParser().parseFromString(src, "text/html");
+    return Array.from(doc.querySelectorAll("meta"))
+      .filter((meta) => meta.getAttribute("name") === "theme-color")
+      .map((meta) => meta.getAttribute("content") ?? "");
+  }, html);
+}
+
+test("PWA: the served document carries exactly one theme-color meta, equal to the served manifest's theme_color (the static pre-boot / splash fallback)", async ({
+  page,
+  baseURL,
+}) => {
+  // Same server and same URL as the runtime leg below boots from, fetched as
+  // raw text before this page has navigated anywhere.
+  const doc = await page.request.get(`${baseURL}${projectUrl("/")}`);
+  expect(doc.ok(), "app document served").toBeTruthy();
+  expect(doc.headers()["content-type"] ?? "").toContain("text/html");
+  const html = await doc.text();
+
+  const m = await page.request.get(`${baseURL}/manifest.webmanifest`);
+  expect(m.ok()).toBeTruthy();
+  const manifestThemeColor: string = (await m.json()).theme_color;
+
+  const metas = await servedThemeColorMetaContents(page, html);
+  expect(metas.length, "served document: exactly one theme-color meta").toBe(1);
+  expect(metas[0], "served theme-color meta === served manifest theme_color").toBe(
+    manifestThemeColor,
+  );
+});
 
 test("PWA: manifest, icon and service worker are served and linked", async ({ page, baseURL }) => {
   await page.goto(projectUrl("/"));
 
-  // The manifest is linked from the document head. The theme-color meta reads
-  // #0a0c10 here because the fixture boots on the default `dark` theme, whose
-  // `--bg` IS #0a0c10 — the value is NOT static: index.html ships it as the
-  // pre-boot / splash fallback and src/themeColorMeta.ts keeps the meta in
-  // step with the ACTIVE theme (the pin below still holds for the default
-  // boot; the manifest agreement check further down relies on it).
+  // The manifest is linked from the document head. RUNTIME leg: this meta is
+  // read AFTER boot, when src/themeColorMeta.ts has made it equal to the
+  // computed `--bg` of the ACTIVE theme. It reads #0a0c10 here only because
+  // the fixture boots on the default `dark` theme, whose `--bg` IS #0a0c10:
+  // on this boot the runtime value and index.html's static pre-boot / splash
+  // fallback coincide, and the sync leaves the served meta untouched. (The
+  // fallback itself is pinned AS SERVED by the test above and off the
+  // fallback by the persisted-light boot below; the manifest agreement check
+  // further down relies on this default boot.)
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/manifest.webmanifest");
   const themeColorMeta = page.locator('meta[name="theme-color"]');
+  // Still exactly ONE after boot — the sync found the served meta through this
+  // same case-sensitive selector and added no second one; on this default-dark
+  // boot it then skipped the write, the value being unchanged.
+  await expect(themeColorMeta).toHaveCount(1);
   await expect(themeColorMeta).toHaveAttribute("content", "#0a0c10");
   const metaThemeColor = await themeColorMeta.getAttribute("content");
   // Runtime agreement, through the REAL cascade: the meta carries exactly what
