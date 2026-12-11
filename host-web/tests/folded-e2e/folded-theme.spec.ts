@@ -53,6 +53,11 @@ import { iframeSrcs, LS_KEY, hostThemeEnvelope } from "../e2e/util";
 // light pick / dark flip-back (2), the storage route in a second window (3),
 // and the /app pane's OWN meta staying independent of a host pick (4 —
 // fold-only: reaching the pane's document is possible only same-origin).
+// The served pin counts every case variant of the meta name and requires the
+// one meta to be spelled exactly `theme-color`, like the runtime's lookup.
+// Two control tests at the end judge a mutated copy of the real served text
+// — a variant beside the real meta, the real meta renamed — and must see
+// both fail.
 // None of them hard-codes the fallback colour: it is read from the manifest
 // the same binary serves. NOT proven here: anything about a status bar.
 // Headless browsers do not paint one — the on-device outcome is not
@@ -107,30 +112,105 @@ async function servedManifestThemeColor(page: Page): Promise<string> {
   return (await m.json()).theme_color as string;
 }
 
-/** `content` of every theme-color meta in an HTML document AS SERVED, in
- *  document order. Parsed by the browser's own HTML parser (DOMParser) into a
+/** What the served theme-color check found wrong. */
+type ServedThemeColorFault = "missing" | "duplicate" | "lone-case-variant" | "value";
+
+type ServedThemeColorVerdict =
+  | { ok: true }
+  | { ok: false; fault: ServedThemeColorFault; reason: string };
+
+/** The served theme-color check — a PURE function of the document TEXT and
+ *  the expected colour (the static fallback, read from the served manifest):
+ *  the same call judges the real markup and a mutated copy of it, so the
+ *  rule is exercised without any route hack. The same rule as the lane-6
+ *  helper in web/tests/e2e/pwa.spec.ts.
+ *
+ *  The markup is read by the browser's own HTML parser (DOMParser) into a
  *  Document separate from the page's; per MDN its `<script>` elements are
  *  marked non-executable and it fires no events, so the result is the
  *  binary's markup and nothing the entry bundle could write. It is not fully
  *  inert — MDN: the document can download resources named by `<iframe>` and
  *  `<img>` elements — but that cannot alter a meta's attributes, all this
- *  reads. `name` is matched EXACTLY, like the lane-6 helper
- *  (web/tests/e2e/pwa.spec.ts) and the runtime lookup
- *  (`querySelector('meta[name="theme-color"]')`, a case-sensitive
- *  attribute-value match): the runtime would not find a case-variant
- *  spelling — it would add a second meta beside it — so one must not count
- *  here either. A lone one fails the pin as "no meta", as in lane 6. A
- *  case-variant DUPLICATE beside the real one is not seen here; that case is
- *  left to the authored guard, tests/unit/themeColorFallbackParity.test.ts,
- *  which scans lower-cased. */
-async function servedThemeColorMetaContents(page: Page, html: string): Promise<string[]> {
-  return page.evaluate((src) => {
+ *  reads.
+ *
+ *  THE RULE. `variants` = every meta whose `name` is a case variant of
+ *  theme-color (compared lower-cased); `exact` = those spelled exactly
+ *  `theme-color`. The check passes only when there is exactly ONE variant,
+ *  it is the exact one, and its content is the expected colour. The runtime
+ *  lookup (`querySelector('meta[name="theme-color"]')`, a case-sensitive
+ *  attribute-value match in web/src/themeColorMeta.ts) would not find a
+ *  case variant and would ADD a second meta beside it, so neither shape may
+ *  pass:
+ *    - LONE variant — the right count, the wrong spelling. Counting exact
+ *      matches alone would report it as "no meta", which hides what is
+ *      wrong; the count is taken case-insensitively so it is named instead.
+ *    - variant BESIDE the real one — two variants. An exact-only count sees
+ *      one and passes, and the authored guard
+ *      (web/tests/unit/themeColorFallbackParity.test.ts) cannot catch it
+ *      either: it scans the source, and the build could inject the tag into
+ *      the built document only.
+ *  The value is still required of the exact meta — the one the runtime will
+ *  find. */
+async function servedThemeColorCheck(
+  page: Page,
+  html: string,
+  expected: string,
+): Promise<ServedThemeColorVerdict> {
+  // The browser only PARSES; the rule below is plain code.
+  const variants = await page.evaluate((src) => {
     const doc = new DOMParser().parseFromString(src, "text/html");
     return Array.from(doc.querySelectorAll("meta"))
-      .filter((meta) => meta.getAttribute("name") === "theme-color")
-      .map((meta) => meta.getAttribute("content") ?? "");
+      .map((meta) => ({
+        name: meta.getAttribute("name") ?? "",
+        content: meta.getAttribute("content") ?? "",
+      }))
+      .filter((meta) => meta.name.toLowerCase() === "theme-color");
   }, html);
+  const exact = variants.filter((meta) => meta.name === "theme-color");
+  if (variants.length === 0) {
+    return {
+      ok: false,
+      fault: "missing",
+      reason: "served document: no theme-color meta (exact or case variant)",
+    };
+  }
+  if (variants.length > 1) {
+    return {
+      ok: false,
+      fault: "duplicate",
+      reason: `served document: ${variants.length} theme-color metas counting case variants (${exact.length} exact), exactly one required`,
+    };
+  }
+  const [only] = variants;
+  if (exact.length === 0) {
+    return {
+      ok: false,
+      fault: "lone-case-variant",
+      reason: `served document: its one theme-color meta is spelled "${only.name}" — a case variant the runtime's exact lookup would not find`,
+    };
+  }
+  if (only.content !== expected) {
+    return {
+      ok: false,
+      fault: "value",
+      reason: `served theme-color meta "${only.content}" != served manifest theme_color "${expected}"`,
+    };
+  }
+  return { ok: true };
 }
+
+/** The folded host document the REAL binary serves at `/`, as raw text, with
+ *  the static fallback colour — what the two control tests at the end judge. */
+async function servedHostDocument(page: Page): Promise<{ html: string; staticColor: string }> {
+  const res = await page.request.get("/");
+  expect(res.status(), "folded host shell served at /").toBe(200);
+  return { html: await res.text(), staticColor: await servedManifestThemeColor(page) };
+}
+
+/** The real meta's tag in the served text, whatever its attribute order or
+ *  quote style. The served pin has already proved there is exactly one exact
+ *  meta, so the first case-insensitive match is that one. */
+const THEME_COLOR_TAG = /<meta\b[^>]*\bname\s*=\s*(["'])theme-color\1[^>]*>/i;
 
 /** themeColorVsBg of the same-origin /app pane's OWN document (reaching into
  *  contentDocument is possible only in this posture — as scenario 4 already
@@ -177,16 +257,14 @@ test.describe.serial("folded-posture host theme", () => {
     // THEME-COLOR, SERVED AND STATIC — the fold-only leg. Only the real
     // binary serves the BUILT host document (`vite build` with
     // VITE_HOST_FOLDED=1, whose head transform injects tags), and in the
-    // installed folded PWA THIS is the main-frame document. Exactly one meta,
-    // equal to the manifest the same binary serves: what a cold client has
-    // before the entry bundle runs. (The AUTHORED file is the unit guard's
-    // pin; this is the served artifact.)
+    // installed folded PWA THIS is the main-frame document. Exactly one meta
+    // — counting case variants — spelled exactly `theme-color`, equal to the
+    // manifest the same binary serves: what a cold client has before the
+    // entry bundle runs. A failed verdict carries the reason — which of the
+    // four shapes was hit. (The AUTHORED file is the unit guard's pin; this
+    // is the served artifact.)
     const staticColor = await servedManifestThemeColor(page);
-    const served = await servedThemeColorMetaContents(page, html);
-    expect(served.length, "served host document: exactly one theme-color meta").toBe(1);
-    expect(served[0], "served theme-color meta === served manifest theme_color").toBe(
-      staticColor,
-    );
+    expect(await servedThemeColorCheck(page, html, staticColor)).toEqual({ ok: true });
 
     const m =
       /<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(html) ??
@@ -476,5 +554,45 @@ test.describe.serial("folded-posture host theme", () => {
       bg: staticColor,
     });
     await expectThemeColor(page, LIGHT_BG_TOKEN, "…while the host's own meta moved");
+  });
+});
+
+// REGRESSION CONTROLS for scenario 1's served pin and its case-variant rule.
+// Deliberately OUTSIDE the serial group above: they depend on none of the
+// scenarios (each fetches the document itself) and a red one must not stop
+// the other — disable the variant check in servedThemeColorCheck and BOTH go
+// red in one run. Each judges a MUTATED COPY of the text the REAL binary
+// serves — the binary is never altered, and no extra server is needed.
+test.describe("folded-posture host theme: served-pin regression controls", () => {
+  test("folded control: the served theme-color pin rejects a case-variant meta beside the real one (a build-time-only duplicate)", async ({
+    page,
+  }) => {
+    const { html, staticColor } = await servedHostDocument(page);
+    // The shape no authored guard can see: the build adds a case-variant
+    // copy to the BUILT document only. It carries the right colour, so only
+    // the count can fail it.
+    const withVariant = html.replace(
+      THEME_COLOR_TAG,
+      `$&<meta name="Theme-Color" content="${staticColor}">`,
+    );
+    expect(withVariant, "control setup: the real meta tag was found").not.toBe(html);
+    expect(
+      await servedThemeColorCheck(page, withVariant, staticColor),
+    ).toMatchObject({ ok: false, fault: "duplicate" });
+  });
+
+  test("folded control: the served theme-color pin rejects a lone case-variant spelling of the meta name", async ({
+    page,
+  }) => {
+    const { html, staticColor } = await servedHostDocument(page);
+    // ONLY the real meta's name is renamed: right count, wrong spelling —
+    // the runtime's exact lookup would miss it and add a second meta.
+    const loneVariant = html.replace(THEME_COLOR_TAG, (tag) =>
+      tag.replace(/\bname\s*=\s*(["'])theme-color\1/i, "name=$1Theme-Color$1"),
+    );
+    expect(loneVariant, "control setup: the real meta's name was renamed").not.toBe(html);
+    expect(
+      await servedThemeColorCheck(page, loneVariant, staticColor),
+    ).toMatchObject({ ok: false, fault: "lone-case-variant" });
   });
 });
