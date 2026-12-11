@@ -134,8 +134,8 @@ is **no pytest** anywhere in this repo.
 5. **Web unit** — `web/tests/unit/*.test.{ts,tsx}` (Vitest). Component tests use
    `@solidjs/testing-library`. `vitest.config.ts` default environment is **node**
    (`environment: "node"` at line 10); jsdom is a per-file opt-in via the
-   `// @vitest-environment jsdom` docblock (36 of 52 test files opt in; the
-   remaining 16 are pure-logic tests that stay in node).
+   `// @vitest-environment jsdom` docblock; the remaining files are pure-logic
+   tests that stay in node.
    Runner: `npm --prefix web run test:unit`.
    Typecheck: `npm --prefix web run typecheck`.
    *Stability note:* Vitest `--repeats` is not a supported repo-wide stability tool (module singletons trip repeat re-runs by design; see [`docs/ai/web-unit-repeats.md`](../docs/ai/web-unit-repeats.md)).
@@ -212,7 +212,7 @@ is **no pytest** anywhere in this repo.
 
 9. **host-web folded-posture restore e2e** — `host-web/tests/folded-e2e/`
    (`folded-restore.spec.ts`, `folded-sw-narrow.spec.ts`, `layouts-sync.spec.ts`,
-   `folded-theme.spec.ts`; Playwright). The only lane that runs the host in the PRODUCTION FOLD
+   `folded-theme.spec.ts`, `folded-manifest.spec.ts`; Playwright). The only lane that runs the host in the PRODUCTION FOLD
    posture: the real `local-server` binary (both SPAs built + materialized,
    host-web with `VITE_HOST_FOLDED=1`) serves the host shell at `/` with
    same-origin `/app` pane iframes — no Vite dev server anywhere (every other
