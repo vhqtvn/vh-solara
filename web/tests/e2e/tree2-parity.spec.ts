@@ -26,7 +26,7 @@ import { projectUrl, resetPins } from "./util";
 
 // resetPins runs through the real /vh/pins API (Node-side `request` fixture,
 // which resolves the relative URL against baseURL even before any page.goto —
-// page.request would resolve against about:blank and silently no-op here).
+// as would page.request, the same context request instance and baseURL).
 test.beforeEach(async ({ request }) => {
   await resetPins(request);
 });

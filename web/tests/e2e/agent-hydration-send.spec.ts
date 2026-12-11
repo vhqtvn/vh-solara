@@ -34,9 +34,9 @@ const HOLD_SESSION = "agenthold";
 const csrf = { "X-VH-CSRF": "1" };
 
 test.beforeEach(async ({ request }) => {
-  // Uses the bare `request` fixture (NOT page.request): in beforeEach the page
-  // has not navigated yet, so page.request would resolve the relative URL
-  // against about:blank and silently no-op (same rationale as resetPins).
+  // Uses the bare `request` fixture because the arm needs no page (page.request
+  // would work too, even before the first goto: it resolves relative URLs
+  // against the config baseURL — see resetPins in util.ts).
   const res = await request.post(`/oc/fixture/agent-hold/arm`, { headers: csrf });
   if (!res.ok()) {
     throw new Error(`agent-hold arm failed: ${res.status()} ${res.statusText()}`);

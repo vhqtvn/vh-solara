@@ -44,10 +44,10 @@ async function resetAllTerminals(request: APIRequestContext): Promise<void> {
   // all terminals up front means the first Terminal click spawns a FRESH shell
   // with empty scrollback every time.
   //
-  // Uses the bare `request` fixture (NOT page.request): in beforeEach the page
-  // has not navigated yet, so page.request would resolve the relative URL
-  // against about:blank and silently no-op (same rationale as resetPins in
-  // util.ts). GET is CSRF-exempt; POST carries X-VH-CSRF.
+  // Uses the bare `request` fixture because this cleanup needs no page
+  // (page.request would work too, even before the first goto — see resetPins in
+  // util.ts: it resolves relative URLs against the config baseURL).
+  // GET is CSRF-exempt; POST carries X-VH-CSRF.
   const res = await request.get("/vh/term/list");
   const terms = res.ok() ? ((await res.json()) as Array<{ dir: string; id: string }>) : [];
   await Promise.all(

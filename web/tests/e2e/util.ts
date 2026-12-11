@@ -49,20 +49,13 @@ export function projectUrl(pathOrQuery: string): string {
 // tree-body assertions elsewhere (this is exactly what broke tree2-parity test 2
 // once pins became server-managed).
 //
-// Uses the bare `request` fixture because the reset needs no page — NOT because
-// `page.request` could not do it. (An earlier note here claimed `page.request`
-// would resolve a relative URL against about:blank before the first goto. That
-// is wrong for the installed Playwright 1.65.0: `page.request` "returns the
-// same instance as browserContext.request on the page's context"
-// (playwright-core/types/types.d.ts, `request: APIRequestContext` on Page), and
-// request methods resolve relative URLs against the request context's
-// `baseURL` "by using the URL() constructor" (same file, `APIRequest.newContext`
-// options) — for this instance, the config's `use.baseURL`. Probed in
-// beforeEach, page.url() still "about:blank": a relative
-// `page.request.get("/manifest.webmanifest")` resolved to
-// `${baseURL}/manifest.webmanifest` and returned 200.) The fixture server
-// enforces no auth; only the CSRF guard applies, which GET is exempt from and
-// PUT satisfies via the X-VH-CSRF header.
+// Uses the bare `request` fixture because the reset needs no page. `page.request`
+// would work too, even in beforeEach before the page's first goto: in Playwright
+// 1.65.0 it is the same instance as the browser context's request
+// (playwright-core/types/types.d.ts, `request` on Page), so relative URLs
+// resolve against the config `use.baseURL`, not against the page's about:blank.
+// The fixture server enforces no auth; only the CSRF guard applies, which GET is
+// exempt from and PUT satisfies via the X-VH-CSRF header.
 //
 // Clears to initialized=true/empty rather than to an uninitialized doc so a
 // freshly-loaded browser does NOT fire its one-shot legacy migration PUT (which
@@ -100,8 +93,9 @@ export async function resetPins(request: APIRequestContext): Promise<void> {
 // tree-body / section assertions elsewhere — the same cross-spec failure mode
 // resetPins exists for).
 //
-// Uses the bare `request` fixture (NOT page.request): in beforeEach the page has
-// not navigated yet. The fixture server enforces no auth; only the CSRF guard
+// Uses the bare `request` fixture since the reset needs no page; `page.request`
+// would work too: it resolves relative URLs against the config `baseURL` (see
+// resetPins). The fixture server enforces no auth; only the CSRF guard
 // applies (GET exempt, PUT satisfied via X-VH-CSRF). Retries on 409: a concurrent
 // revision advance is unlikely in the serial suite, but a just-closed browser's
 // in-flight mutation could race a fast reset — re-read and retry rather than fail

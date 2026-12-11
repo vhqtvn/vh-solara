@@ -214,8 +214,8 @@ async function toggleFocus(page: import("@playwright/test").Page) {
 test.beforeEach(async ({ page, request }) => {
   // Restore the fixture backend baseline (messages + busy) for demo before the
   // test loads it. The `request` fixture resolves the relative URL against the
-  // configured baseURL (page.request would resolve against the page's current
-  // URL, which is about:blank before any goto — silently failing the POST).
+  // configured baseURL — and so would page.request: it is the context's request
+  // instance, which uses that same baseURL even before any goto.
   // Routes through the real web server's /oc/* passthrough; the X-VH-CSRF
   // header satisfies the shared CSRF guard on /oc/* POSTs.
   const reset = await request.post("/oc/fixture/reset?session=demo", {

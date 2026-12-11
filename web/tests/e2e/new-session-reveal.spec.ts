@@ -199,7 +199,7 @@ test("withheld messages.loaded + live events flowing: the first live message mus
   }
 
   // Arm the fixture's new-session cold-hold latch (test-only; bare `request`
-  // fixture — page not navigated yet, same rationale as resetPins).
+  // fixture, which needs no page — `page.request` would work; see resetPins).
   const arm = await request.post(`/oc/fixture/new-session-hold/arm`, { headers: csrf });
   if (!arm.ok()) {
     throw new Error(`new-session-hold arm failed: ${arm.status()} ${arm.statusText()}`);
