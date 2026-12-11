@@ -49,11 +49,20 @@ export function projectUrl(pathOrQuery: string): string {
 // tree-body assertions elsewhere (this is exactly what broke tree2-parity test 2
 // once pins became server-managed).
 //
-// Uses the bare `request` fixture (NOT page.request): in beforeEach the page has
-// not navigated yet, so page.request would resolve the relative URL against
-// about:blank and silently no-op (see scroll-follow.spec.ts for the same
-// rationale). The fixture server enforces no auth; only the CSRF guard applies,
-// which GET is exempt from and PUT satisfies via the X-VH-CSRF header.
+// Uses the bare `request` fixture because the reset needs no page — NOT because
+// `page.request` could not do it. (An earlier note here claimed `page.request`
+// would resolve a relative URL against about:blank before the first goto. That
+// is wrong for the installed Playwright 1.65.0: `page.request` "returns the
+// same instance as browserContext.request on the page's context"
+// (playwright-core/types/types.d.ts, `request: APIRequestContext` on Page), and
+// request methods resolve relative URLs against the request context's
+// `baseURL` "by using the URL() constructor" (same file, `APIRequest.newContext`
+// options) — for this instance, the config's `use.baseURL`. Probed in
+// beforeEach, page.url() still "about:blank": a relative
+// `page.request.get("/manifest.webmanifest")` resolved to
+// `${baseURL}/manifest.webmanifest` and returned 200.) The fixture server
+// enforces no auth; only the CSRF guard applies, which GET is exempt from and
+// PUT satisfies via the X-VH-CSRF header.
 //
 // Clears to initialized=true/empty rather than to an uninitialized doc so a
 // freshly-loaded browser does NOT fire its one-shot legacy migration PUT (which
