@@ -114,18 +114,20 @@ async function servedManifestThemeColor(page: Page): Promise<string> {
  *  binary's markup and nothing the entry bundle could write. It is not fully
  *  inert — MDN: the document can download resources named by `<iframe>` and
  *  `<img>` elements — but that cannot alter a meta's attributes, all this
- *  reads. `name` is matched case-INSENSITIVELY (lower-cased before the
- *  comparison) — NOT the rule of the lane-6 helper
- *  (web/tests/e2e/pwa.spec.ts) nor of the runtime lookup
- *  (`querySelector('meta[name="theme-color"]')`), which match EXACTLY. So a
- *  case-variant spelling counts here: a case-variant duplicate fails the
- *  "exactly one" pin, while a lone one would satisfy it here yet be invisible
- *  to the runtime. */
+ *  reads. `name` is matched EXACTLY, like the lane-6 helper
+ *  (web/tests/e2e/pwa.spec.ts) and the runtime lookup
+ *  (`querySelector('meta[name="theme-color"]')`, a case-sensitive
+ *  attribute-value match): the runtime would not find a case-variant
+ *  spelling — it would add a second meta beside it — so one must not count
+ *  here either. A lone one fails the pin as "no meta", as in lane 6. A
+ *  case-variant DUPLICATE beside the real one is not seen here; that case is
+ *  left to the authored guard, tests/unit/themeColorFallbackParity.test.ts,
+ *  which scans lower-cased. */
 async function servedThemeColorMetaContents(page: Page, html: string): Promise<string[]> {
   return page.evaluate((src) => {
     const doc = new DOMParser().parseFromString(src, "text/html");
     return Array.from(doc.querySelectorAll("meta"))
-      .filter((meta) => (meta.getAttribute("name") ?? "").toLowerCase() === "theme-color")
+      .filter((meta) => meta.getAttribute("name") === "theme-color")
       .map((meta) => meta.getAttribute("content") ?? "");
   }, html);
 }
