@@ -24,9 +24,11 @@ import { projectUrl, resetPins } from "./util";
 // only; it no longer drives the render, and its removal is a separate
 // release-bound slice, not this one.)
 
-// resetPins runs through the real /vh/pins API (Node-side `request` fixture,
-// which resolves the relative URL against baseURL even before any page.goto —
-// as would page.request, the same context request instance and baseURL).
+// resetPins runs through the real /vh/pins API via the Node-side `request`
+// fixture, which resolves the relative URL against the config `baseURL` even
+// before any page.goto. page.request would work too: it is a SEPARATE
+// APIRequestContext instance (the page's browser context's own, not the
+// fixture's) that shares that config `baseURL`.
 test.beforeEach(async ({ request }) => {
   await resetPins(request);
 });

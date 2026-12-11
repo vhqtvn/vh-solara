@@ -50,7 +50,9 @@ import { iframeSrcs, LS_KEY, hostThemeEnvelope } from "../e2e/util";
 // lane pins is re-proven here on its own route: the served static value
 // (scenario 1 — fold-only, since only the real binary serves this document),
 // the pre-boot static value and the boot handoff (1), the default-dark boot /
-// light pick / dark flip-back (2), the storage route in a second window (3).
+// light pick / dark flip-back (2), the storage route in a second window (3),
+// and the /app pane's OWN meta staying independent of a host pick (4 —
+// fold-only: reaching the pane's document is possible only same-origin).
 // None of them hard-codes the fallback colour: it is read from the manifest
 // the same binary serves. NOT proven here: anything about a status bar.
 // Headless browsers do not paint one — the on-device outcome is not
@@ -106,11 +108,19 @@ async function servedManifestThemeColor(page: Page): Promise<string> {
 }
 
 /** `content` of every theme-color meta in an HTML document AS SERVED, in
- *  document order. Parsed by the browser's own HTML parser (DOMParser) on the
- *  still-blank page — inert: no script runs, no subresource loads — so the
- *  result is the binary's markup and nothing the entry bundle could write.
- *  `name` is compared lower-cased so a case-variant duplicate cannot hide
- *  from the count. */
+ *  document order. Parsed by the browser's own HTML parser (DOMParser) into a
+ *  Document separate from the page's; per MDN its `<script>` elements are
+ *  marked non-executable and it fires no events, so the result is the
+ *  binary's markup and nothing the entry bundle could write. It is not fully
+ *  inert — MDN: the document can download resources named by `<iframe>` and
+ *  `<img>` elements — but that cannot alter a meta's attributes, all this
+ *  reads. `name` is matched case-INSENSITIVELY (lower-cased before the
+ *  comparison) — NOT the rule of the lane-6 helper
+ *  (web/tests/e2e/pwa.spec.ts) nor of the runtime lookup
+ *  (`querySelector('meta[name="theme-color"]')`), which match EXACTLY. So a
+ *  case-variant spelling counts here: a case-variant duplicate fails the
+ *  "exactly one" pin, while a lone one would satisfy it here yet be invisible
+ *  to the runtime. */
 async function servedThemeColorMetaContents(page: Page, html: string): Promise<string[]> {
   return page.evaluate((src) => {
     const doc = new DOMParser().parseFromString(src, "text/html");

@@ -17,7 +17,7 @@
 # was untestable before this lane existed.
 #
 # Requires: go (prefixed onto PATH here), Node >= 24, Playwright browsers
-# (`npx playwright install chromium` once).
+# (`npx playwright install chromium firefox` once).
 #
 # Usage:
 #   bash host-web/scripts/folded-restore-run.sh                # full pipeline
