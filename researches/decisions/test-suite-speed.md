@@ -49,6 +49,13 @@ times are likely slightly higher (growth trend F below).
 | 4 docker gold | `bash tests/e2e-docker/run.sh` | **unmeasurable** (docker-gated; 2026-10-09 attempt was RED: build fail) | — | — | — |
 | CI per-job wall | `gh run view` | **unmeasurable** (`gh` denied by session policy) | — | — | — |
 
+**2026-12-11 lane-9 re-measurement (implementer-reported, one local run, not a
+benchmark):** on commit `d1ee63d`'s tree, `make test-host-web-folded` ran 23 tests
+(19 Chromium, 4 Firefox) in 74 s full-pipeline wall time, including `npm ci`
+twice, both SPA builds, materialization, Go build, and about 67 s of Playwright.
+Not independently re-run for this documentation update; the 2026-10-09 row above
+is preserved as historical evidence.
+
 Trend rows (same commands, older receipts — all measured):
 
 - `pkg/web` Go tests: 90.0 s (2026-08-10) → 112.6 s (2026-09-18) → 123.7 s (2026-10-09).

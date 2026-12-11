@@ -224,8 +224,13 @@ is **no pytest** anywhere in this repo.
    RESTORES it with no seed; a planted operator-shaped v3 blob (multiple
    `/app` panes with captured routes) restores; a second window booting at
    `/` never clobbers a valid blob; and the diag round-2 `restore` events
-   (outcome + granular reason) record what actually happened. Runs
-   **serially** (`workers: 1`). Chromium (Firefox opt-in).
+   (outcome + granular reason) record what actually happened. On the real folded
+   binary, `folded-theme.spec.ts` also pins exactly one served `theme-color` meta
+   equal to the served manifest's `theme_color`, then asserts the meta follows
+   computed `--bg` after light and dark picks (Chromium only; document-side
+   contract, not on-device status-bar paint). Runs **serially** (`workers: 1`).
+   Chromium runs all matched specs; Firefox runs only `folded-sw-narrow.spec.ts`
+   (`host-web/playwright.folded.config.ts`).
    **Dispatchable** on PWA-relaunch/layout regressions; not PR-blocking.
    Runner: `make test-host-web-folded` (full pipeline: builds BOTH SPAs,
    materializes embeds, builds the binary, runs Playwright), or
